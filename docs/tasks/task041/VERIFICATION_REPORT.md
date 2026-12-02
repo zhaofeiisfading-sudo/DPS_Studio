@@ -58,4 +58,24 @@ Real-data CLI runs executed against raw waveforms under `data/raw/` (logs/output
 
 ## 4. Windows Build, Frozen Smoke & Release Verification
 
-*(Pending execution after local commit on `main`; will be updated with exact commit SHAs, build verification results, launcher smoke test results, installer/ZIP SHA-256 checksums, raw hash verification, and hygiene check results.)*
+- **Local Implementation Commit (`main`, not pushed)**: `727292c59ed8712f47807c7cadf38915f0dc6122` (32 files changed, `3112` insertions / `213` deletions). Rollback anchors `v0.2.1` tag and `backup/v0.2.1` branch both remain pinned at `32b3414f610164eec5e6b9ecf301f94f01b9451c`.
+- **Windows Onedir & Inno Setup Build**:
+  - Command: `D:\miniconda3\envs\dps-studio\python.exe -B scripts\build\build_windows_installer.py --output-root build\task041_windows_installer --release-root release\_staging_task041 --analysis-smoke-input data\raw\20260607.csv`
+  - PyInstaller runtime (`build/task041_windows_installer/dist/PDV_Studio_v0.2.2/`): built and verified in `build/task041_windows_installer/onedir_verification/report.json` (`exit_code: 0`, `startup.version == "0.2.2"`, `startup.gui_version == "0.2.2"`, `startup.analysis_smoke.status == "PASS"`, 5/5 `gui_workflows` across `zh_CN`/`en` & `1366x768`/`1440x900`/`1024x640` `PASS`, `packaged_files_unchanged_after_execution == true`, frozen `pdv 0.2.2` CLI continuous CSV parity verified with 620 rows on `pdv_channel_1` & `pdv_channel_2`).
+  - Inno Setup 6 (`iscc.log`): compiled `PDV-Studio-Setup-x64.exe` in `50.141s` (`74,242,605` bytes, `FileVersion: 0.2.2.0`, `ProductVersion: 0.2.2`, `NotSigned`).
+  - **Per-User Installer Cycle Note**: `verify_installer()` halted safely at `RuntimeError: A current-user installation already owns HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D6E4A72-5C39-4E91-9B1A-4D2F7A8C0200}_is1` because the machine's live `PDV Studio 0.2.1` install in `D:\apps\PDV Studio\` owns that key; live installation was intentionally preserved untouched.
+- **Frozen Launcher Mixed-Format Folder Batch Smoke**:
+  - Invoked `build/task041_windows_installer/dist/PDV_Studio_v0.2.2/launchers/一键分析_1550nm_LiF_0度.bat` against synthetic waveforms in `artifacts/task041/bat_batch_smoke/input_mix/` (`synth_a.csv` + `synth_b.dat`).
+  - Exit code `0`; generated `artifacts/task041/bat_batch_smoke/input_mix_pdv_batch/batch_summary.json` (`"software_version": "0.2.2"`, `"pattern": "*.csv;*.dat;*.txt"`, `total=2`, `processed=2`, `succeeded=2`, `failed=0`, `cancelled=false`) and complete 5-file bundles for both `synth_a` and `synth_b`; both `velocity_display.csv` outputs verified `620` rows, `empty=0`, `nonfinite=0`.
+- **Published Release Deliverables (`release/`, `v0.2.1` ZIP/dir preserved untouched)**:
+  - [PDV-Studio-Setup-x64.exe](file:///d:/Code/Python_Projects/DPS_Studio/release/PDV-Studio-Setup-x64.exe): `74,242,605` bytes, SHA-256 `b24346660b32cdd162d703edfc70e472dd85b50f74ac5cba24fe0cb652e4bc02` (recorded in [PDV-Studio-Setup-x64.exe.sha256](file:///d:/Code/Python_Projects/DPS_Studio/release/PDV-Studio-Setup-x64.exe.sha256); `NotSigned`).
+  - [PDV_Studio_v0.2.2_Windows.zip](file:///d:/Code/Python_Projects/DPS_Studio/release/PDV_Studio_v0.2.2_Windows.zip): `75,075,132` bytes, SHA-256 `50eb22253e1cc725f66d6334c3cb6d034d37364d1b38de16c5fd163c0156366c` (`testzip() == None`).
+  - Archive members verified by SHA-256:
+    - `PDV_Studio_v0.2.2/PDV-Studio-Setup-x64.exe` (`74,242,605` bytes, `b24346660b32cdd162d703edfc70e472dd85b50f74ac5cba24fe0cb652e4bc02`)
+    - `PDV_Studio_v0.2.2/说明书.pdf` (`1,606,625` bytes, `dcb52b4c8a822b9cc57b4a79207bdd87617770b61cff62a0fd8e103f5c2cdd4c`)
+    - `PDV_Studio_v0.2.2/README_for_agent.md` (`6,667` bytes, `317b8b778f6906275d83054095e5e89f54b523126c1b05e7d901adb8c973a1c0`)
+    - `PDV_Studio_v0.2.2/一键分析_1550nm_LiF_0度.bat` (`4,111` bytes, `44b157b9abd2633bfeffecd4916bf866ad7168e59d02310b93bdd87a0b08aeae`)
+    - `PDV_Studio_v0.2.2/一键分析_1550nm_无窗口_0度.bat` (`4,118` bytes, `d74e8ba44a85d4135cfbd9c4ba26b386d70343db604f0b33b9c6ad25516a8d91`)
+- **Raw Data & Hygiene Verification**:
+  - `data/raw/`: all `27/27` files match pre-task SHA-256 baseline (`artifacts/task041/raw_hashes_before.json`).
+  - `scripts/maintenance/check_repo_hygiene.py --json` (`artifacts/task041/hygiene_after.json`, exit `0`): `unexpected_root: []`, `tracked_generated: []`, `large_tracked: []`, `duplicate_packages: []`, `raw_copies_in_artifacts: []`, `misplaced_packages: 5` (historical `task029`–`task031` items only).
