@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import overload
 
+from shiboken6 import Shiboken
+
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
@@ -401,11 +403,21 @@ class _ActionButtonCursorFilter(QObject):
         return super().eventFilter(watched, event)
 
 
-_ACTION_BUTTON_CURSOR_FILTER = _ActionButtonCursorFilter()
+_ACTION_BUTTON_CURSOR_FILTER: _ActionButtonCursorFilter | None = None
+
+
+def _action_button_cursor_filter() -> _ActionButtonCursorFilter:
+    global _ACTION_BUTTON_CURSOR_FILTER
+    if _ACTION_BUTTON_CURSOR_FILTER is None or not Shiboken.isValid(
+        _ACTION_BUTTON_CURSOR_FILTER
+    ):
+        _ACTION_BUTTON_CURSOR_FILTER = _ActionButtonCursorFilter()
+    return _ACTION_BUTTON_CURSOR_FILTER
 
 
 def configure_action_button_cursors(root: QWidget) -> None:
     """Apply enabled-state-aware click cursors to discrete action buttons."""
+    cursor_filter = _action_button_cursor_filter()
     buttons: list[QPushButton | QToolButton] = [
         *root.findChildren(QPushButton),
         *root.findChildren(QToolButton),
@@ -415,7 +427,7 @@ def configure_action_button_cursors(root: QWidget) -> None:
     for button in buttons:
         if not bool(button.property("actionButtonCursorConfigured")):
             button.setProperty("actionButtonCursorConfigured", True)
-            button.installEventFilter(_ACTION_BUTTON_CURSOR_FILTER)
+            button.installEventFilter(cursor_filter)
         _set_action_button_cursor(button)
 
 

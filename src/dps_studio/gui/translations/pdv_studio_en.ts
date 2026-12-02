@@ -4085,4 +4085,125 @@ Output directory:
     <message><source>反馈内容较长。继续将复制内容并打开 GitHub，请粘贴后提交。</source><translation>This draft is long. Continue to copy it and open GitHub, then paste it into the issue.</translation></message>
     <message><source>无法打开浏览器，可复制反馈内容。</source><translation>Could not open the browser. You can copy the feedback.</translation></message>
 </context>
+<context>
+    <name>MainWindow</name>
+    <message><source>批量处理…</source><translation>Batch Process…</translation></message>
+    <message><source>对文件夹内的 .csv / .dat / .txt 波形文件执行统一批处理与无断点曲线导出。</source><translation>Batch process .csv / .dat / .txt waveforms in a folder and export gapless curves.</translation></message>
+    <message><source>保存参数配置…</source><translation>Save Config…</translation></message>
+    <message><source>保存配置…</source><translation>Save Config…</translation></message>
+    <message><source>四视图</source><translation>Overview</translation></message>
+    <message><source>参数已修改，先前计算结果已失效，请重新运行分析。</source><translation>Parameters changed; previous results are stale. Please re-run analysis.</translation></message>
+    <message><source>信号预处理…</source><translation>Signal Preprocessing…</translation></message>
+    <message><source>无（原始信号）</source><translation>None (Raw)</translation></message>
+    <message><source>去直流均值</source><translation>Demean (Remove DC)</translation></message>
+    <message><source>高通滤波</source><translation>High-pass Filter</translation></message>
+    <message><source>低通滤波</source><translation>Low-pass Filter</translation></message>
+    <message><source>带通滤波</source><translation>Band-pass Filter</translation></message>
+    <message><source>去除静态正弦基线 (SIRHEN)</source><translation>Remove Static Sinusoid (SIRHEN)</translation></message>
+    <message><source>关闭 (1)</source><translation>Off (1)</translation></message>
+    <message><source>滤波类型</source><translation>Filter Type</translation></message>
+    <message><source>阶数</source><translation>Order</translation></message>
+    <message><source>下限截止</source><translation>Low Cutoff</translation></message>
+    <message><source>上限截止</source><translation>High Cutoff</translation></message>
+    <message><source>中值去刺</source><translation>Median Filter</translation></message>
+    <message><source>应用预处理</source><translation>Apply Filter</translation></message>
+    <message><source>恢复原始波形</source><translation>Restore Raw</translation></message>
+    <message><source>当前：未启用滤波（原始波形）</source><translation>Active: None (Raw Waveform)</translation></message>
+    <message><source>当前已启用：{mode}（不修改原始文件）</source><translation>Active: {mode} (raw file unchanged)</translation></message>
+    <message><source>预处理滤波已更新；请重新计算时频图。</source><translation>Preprocessing updated; please recompute STFT.</translation></message>
+    <message><source>信号预处理已应用：{mode}</source><translation>Signal preprocessing applied: {mode}</translation></message>
+    <message><source>已恢复原始波形；请重新计算时频图。</source><translation>Restored raw waveform; please recompute STFT.</translation></message>
+    <message><source>已恢复原始未滤波波形。</source><translation>Restored unfiltered raw waveform.</translation></message>
+    <message><source>信号预处理</source><translation>Signal Preprocessing</translation></message>
+    <message><source>已导出参数配置：{path}</source><translation>Saved parameter config: {path}</translation></message>
+    <message><source>已导入参数配置。</source><translation>Parameter config imported.</translation></message>
+    <message><source>已导入参数配置：{path}</source><translation>Imported parameter config: {path}</translation></message>
+    <message><source>保存分析参数配置</source><translation>Save Analysis Configuration</translation></message>
+    <message><source>TOML 配置 (*.toml);;JSON 配置 (*.json)</source><translation>TOML Config (*.toml);;JSON Config (*.json)</translation></message>
+    <message><source>配置保存失败</source><translation>Failed to Save Config</translation></message>
+    <message><source>导入分析参数配置</source><translation>Import Analysis Configuration</translation></message>
+    <message><source>配置文件 (*.toml *.json);;所有文件 (*)</source><translation>Config Files (*.toml *.json);;All Files (*)</translation></message>
+    <message><source>无法加载所选配置文件。
+
+{message}</source><translation>Unable to load the selected config file.
+
+{message}</translation></message>
+</context>
+<context>
+    <name>VelocityView</name>
+    <message><source>±1σ 不确定度</source><translation>±1σ Uncertainty</translation></message>
+    <message><source>叠加 Dolan (2010) 逐点 ±1σ 动态速度不确定度阴影带（不修改正式结果）。</source><translation>Overlay Dolan (2010) pointwise ±1σ velocity uncertainty band (formal values unchanged).</translation></message>
+</context>
+<context>
+    <name>BatchAnalysisDialog</name>
+    <message><source>批量处理波形文件夹</source><translation>Batch Process Waveforms</translation></message>
+    <message><source>输入与输出目录</source><translation>Input &amp; Output Folders</translation></message>
+    <message><source>选择包含 .csv / .dat / .txt 的输入文件夹…</source><translation>Choose input folder containing .csv / .dat / .txt files…</translation></message>
+    <message><source>选择…</source><translation>Browse…</translation></message>
+    <message><source>输入文件夹</source><translation>Input Folder</translation></message>
+    <message><source>支持分号或逗号分隔多个通配符，例如 *.csv;*.dat;*.txt</source><translation>Semicolon- or comma-separated globs, e.g. *.csv;*.dat;*.txt</translation></message>
+    <message><source>匹配 0 个文件</source><translation>0 matched</translation></message>
+    <message><source>匹配 {count} 个文件</source><translation>{count} matched</translation></message>
+    <message><source>文件匹配</source><translation>File Pattern</translation></message>
+    <message><source>选择输出根目录（禁止 data/raw）…</source><translation>Choose output root folder (not data/raw)…</translation></message>
+    <message><source>输出根目录</source><translation>Output Root</translation></message>
+    <message><source>批处理参数来源</source><translation>Parameter Source</translation></message>
+    <message><source>使用当前界面参数（自动识别分隔符/表头与 1–3 列电压 --auto-columns）</source><translation>Current GUI settings (auto delimiter/header &amp; 1–3 voltage cols via --auto-columns)</translation></message>
+    <message><source>使用外部配置文件 (.toml / .json)</source><translation>External config file (.toml / .json)</translation></message>
+    <message><source>时间单位</source><translation>Time Unit</translation></message>
+    <message><source>电压单位</source><translation>Voltage Unit</translation></message>
+    <message><source>选择 .toml 或 .json 参数文件…</source><translation>Select .toml or .json parameter file…</translation></message>
+    <message><source>浏览…</source><translation>Browse…</translation></message>
+    <message><source>就绪。</source><translation>Ready.</translation></message>
+    <message><source>文件</source><translation>File</translation></message>
+    <message><source>状态</source><translation>Status</translation></message>
+    <message><source>结果目录</source><translation>Output Folder</translation></message>
+    <message><source>说明</source><translation>Details</translation></message>
+    <message><source>打开输出目录</source><translation>Open Output Folder</translation></message>
+    <message><source>取消</source><translation>Cancel</translation></message>
+    <message><source>开始批量分析</source><translation>Start Batch</translation></message>
+    <message><source>关闭</source><translation>Close</translation></message>
+    <message><source>当前参数：{wl:.6g} nm · 窗口 {mat} · 角度 {ang:.6g}° · 配置 {prof} · 预处理 {pre}</source><translation>Settings: {wl:.6g} nm · Window {mat} · Angle {ang:.6g}° · Profile {prof} · Filter {pre}</translation></message>
+    <message><source>目录无效</source><translation>Invalid folder</translation></message>
+    <message><source>选择输入波形文件夹</source><translation>Select Input Waveform Folder</translation></message>
+    <message><source>选择批处理输出根目录</source><translation>Select Batch Output Root</translation></message>
+    <message><source>选择批处理配置文件</source><translation>Select Batch Config File</translation></message>
+    <message><source>配置文件 (*.toml *.json);;所有文件 (*)</source><translation>Config Files (*.toml *.json);;All Files (*)</translation></message>
+    <message><source>请选择外部配置文件。</source><translation>Select an external configuration file.</translation></message>
+    <message><source>批量处理</source><translation>Batch Analysis</translation></message>
+    <message><source>请先选择输入文件夹。</source><translation>Select an input folder first.</translation></message>
+    <message><source>请先选择输出根目录。</source><translation>Select an output root folder first.</translation></message>
+    <message><source>输入目录中未找到匹配文件。</source><translation>No matching files found in input folder.</translation></message>
+    <message><source>禁止将输出目录设置在 data/raw 内。</source><translation>Cannot write outputs inside data/raw.</translation></message>
+    <message><source>批量处理参数错误</source><translation>Invalid Batch Settings</translation></message>
+    <message><source>正在批量处理（0 / {total}）…</source><translation>Processing batch (0 / {total})…</translation></message>
+    <message><source>正在批量处理（{idx} / {total}）…</source><translation>Processing batch ({idx} / {total})…</translation></message>
+    <message><source>正在取消后续文件…</source><translation>Cancelling remaining files…</translation></message>
+    <message><source>完成</source><translation>Done</translation></message>
+    <message><source>已取消：成功 {ok}，失败 {fail}。</source><translation>Cancelled: {ok} succeeded, {fail} failed.</translation></message>
+    <message><source>批量处理完成：成功 {ok}，失败 {fail}。</source><translation>Batch complete: {ok} succeeded, {fail} failed.</translation></message>
+    <message><source>批量处理失败：{msg}</source><translation>Batch failed: {msg}</translation></message>
+    <message><source>批量处理失败</source><translation>Batch Failed</translation></message>
+</context>
+<context>
+    <name>OverviewQuadView</name>
+    <message><source>通道</source><translation>Channel</translation></message>
+    <message><source>结果来源</source><translation>Result Source</translation></message>
+    <message><source>自动</source><translation>Auto</translation></message>
+    <message><source>人工范围</source><translation>Guided</translation></message>
+    <message><source>时间轴联动</source><translation>Link Time Axis</translation></message>
+    <message><source>全部视图</source><translation>Fit All</translation></message>
+    <message><source>原始 / 预处理信号</source><translation>Raw / Preprocessed Signal</translation></message>
+    <message><source>分析区截取信号</source><translation>Analysis Window Signal</translation></message>
+    <message><source>时频谱图与脊线</source><translation>Spectrogram &amp; Ridge</translation></message>
+    <message><source>连续速度曲线</source><translation>Continuous Velocity</translation></message>
+    <message><source>电压</source><translation>Voltage</translation></message>
+    <message><source>频率</source><translation>Frequency</translation></message>
+    <message><source>速度</source><translation>Velocity</translation></message>
+    <message><source>时间</source><translation>Time</translation></message>
+    <message><source>自动结果</source><translation>Automatic Result</translation></message>
+    <message><source>人工范围结果</source><translation>Manual Region Result</translation></message>
+    <message><source>连续显示速度</source><translation>Continuous Display Velocity</translation></message>
+    <message><source>正式门控速度</source><translation>Formal Gated Velocity</translation></message>
+</context>
 </TS>

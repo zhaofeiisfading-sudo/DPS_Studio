@@ -16,6 +16,7 @@ from dps_studio.core.physics.models import (
     WindowMaterial,
 )
 from dps_studio.core.physics.window_presets import WindowPresetRepository
+from dps_studio.core.preprocessing import PreprocessFilterType, SignalPreprocessingConfig
 from dps_studio.runtime_paths import window_preset_file_path
 
 TIME_SCALES = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12}
@@ -30,7 +31,8 @@ OPTIONAL_ANALYSIS_PARAMETERS = (
     "analysis_start_time_s", "analysis_end_time_s", "minimum_frequency_hz",
     "maximum_frequency_hz", "window_length_samples", "overlap_samples", "nfft",
     "window_name", "event_reference_time_s", "include_acceleration",
-    "acceleration_fit_window_s",
+    "acceleration_fit_window_s", "preprocess_filter", "preprocess_order",
+    "preprocess_low_freq_hz", "preprocess_high_freq_hz", "preprocess_median_samples",
 )
 LIF_FIELDS = ("lif_b1", "lif_b2", "lif_reference_wavelength_m")
 
@@ -44,6 +46,58 @@ class Experiment:
     vacuum_wavelength_m: float
     window_material: str
     correction: VelocityCorrectionConfig
+
+
+def write_cli_config(path: Path, config: Mapping[str, object]) -> None:
+    """Write a flat CLI/GUI parameter configuration to .toml or .json and verify round-trip."""
+    target = path.expanduser()
+    suffix = target.suffix.lower()
+    if suffix == ".json":
+        payload = json.dumps(dict(config), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    elif suffix == ".toml":
+        payload = format_cli_config_toml(config)
+    else:
+        raise ValueError(f"Expected a .toml or .json path, got: {target.name}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(payload, encoding="utf-8", newline="\n")
+    read_config(target)
+
+
+def format_cli_config_toml(config: Mapping[str, object]) -> str:
+    """Serialize a flat CLI/GUI parameter mapping to valid TOML text."""
+    lines = ["# PDV Studio analysis configuration", ""]
+    for key, value in config.items():
+        if value is None:
+            continue
+        lines.append(f"{key} = {_toml_literal(value)}")
+    return "\n".join(lines) + "\n"
+
+
+def _toml_literal(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Configuration numbers must be finite.")
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, Mapping):
+        entries = [
+            f"{_toml_key(str(k))} = {_toml_literal(v)}"
+            for k, v in value.items()
+            if v is not None
+        ]
+        return "{ " + ", ".join(entries) + " }"
+    raise TypeError(f"Unsupported configuration value type for TOML serialization: {type(value).__name__}")
+
+
+def _toml_key(key: str) -> str:
+    if key.isidentifier():
+        return key
+    return json.dumps(key, ensure_ascii=False)
 
 
 def read_config(path: Path | None) -> dict[str, object]:
@@ -103,6 +157,29 @@ def analysis_overrides(config: Mapping[str, object]) -> AnalysisParameterOverrid
         window_name=optional_text(config, "window_name"),
         minimum_frequency_hz=optional_number(config, "minimum_frequency_hz"),
         maximum_frequency_hz=optional_number(config, "maximum_frequency_hz"),
+    )
+
+
+def preprocessing_config(config: Mapping[str, object]) -> SignalPreprocessingConfig:
+    """Resolve optional waveform preprocessing settings from CLI/config mappings."""
+    filter_raw = optional_text(config, "preprocess_filter")
+    if filter_raw is None:
+        filter_type = PreprocessFilterType.NONE
+    else:
+        normalized = filter_raw.strip().lower()
+        try:
+            filter_type = PreprocessFilterType(normalized)
+        except ValueError as exc:
+            choices = ", ".join(item.value for item in PreprocessFilterType)
+            raise ValueError(f"preprocess_filter must be one of {choices}.") from exc
+    order = _optional_integer(config, "preprocess_order")
+    median = _optional_integer(config, "preprocess_median_samples")
+    return SignalPreprocessingConfig(
+        filter_type=filter_type,
+        filter_order=4 if order is None else order,
+        low_cutoff_hz=optional_number(config, "preprocess_low_freq_hz"),
+        high_cutoff_hz=optional_number(config, "preprocess_high_freq_hz"),
+        median_kernel_samples=1 if median is None else median,
     )
 
 

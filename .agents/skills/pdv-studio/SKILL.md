@@ -3,7 +3,7 @@ name: pdv-studio
 description: Use PDV Studio Production to inspect delimited PDV waveforms, run headless single-file or batch analyses with researcher-confirmed conditions, and interpret the unified 5-file outputs and signal-quality diagnostics.
 ---
 
-# PDV Studio (v0.2.1)
+# PDV Studio (v0.2.2)
 
 Run `Get-Command pdv.exe` in PowerShell to locate the CLI on `PATH`. In a standard installation, `<install_dir>\pdv.exe`, `<install_dir>\PDV Studio.exe`, `<install_dir>\launchers\*.bat`, and `<install_dir>\skills\pdv-studio\SKILL.md` are installed together. In a Python environment, `pdv`, `dps-studio`, and `python -m dps_studio` invoke the same CLI. Use `pdv <command> --help` for options.
 
@@ -13,40 +13,43 @@ Run `pdv inspect <file>` for a read-only structural preview and SHA-256. Review 
 
 ## 2. Confirm the experiment
 
-Before analysis, confirm `time_unit`, `voltage_units`, `vacuum_wavelength_m`, `measurement_angle_deg`, and `window_material` with the researcher (plus `time_column` and `voltage_columns` unless using `--auto-columns` on a 2–4 column file where col `0` is time and cols `1..N` are `pdv_channel_1..3`). Enter `none` only when the researcher confirms no window correction. Replace every placeholder below with confirmed values before saving `experiment.json`:
+Before analysis, confirm `time_unit`, `voltage_units`, `vacuum_wavelength_m`, `measurement_angle_deg`, and `window_material` with the researcher (plus `time_column` and `voltage_columns` unless using `--auto-columns` on a 2–4 column file where col `0` is time and cols `1..N` are `pdv_channel_1..3`). Enter `none` only when the researcher confirms no window correction. Replace every placeholder below with confirmed values before saving `experiment.json` (or `.toml`):
 
-```json
-{
-  "time_column": 0,
-  "time_unit": "ns",
-  "voltage_columns": {"pdv_channel_1": 1, "pdv_channel_2": 2},
-  "voltage_units": {"pdv_channel_1": "mV", "pdv_channel_2": "V"},
-  "vacuum_wavelength_m": 1.55e-6,
-  "measurement_angle_deg": 0.0,
-  "window_material": "LiF"
-}
+```toml
+# Optional TOML example (--auto-columns works directly on mixed .csv/.dat folders)
+auto_columns = true
+time_unit = "s"
+voltage_units = "V"
+vacuum_wavelength_m = 1.55e-6
+measurement_angle_deg = 0.0
+window_material = "LiF"
+# Optional preprocessing (default: "none")
+preprocess_filter = "none" # "demean" | "highpass" | "lowpass" | "bandpass" | "remove_sinusoid"
 ```
 
 Use `measurement_angle_rad` as the config alternative to degrees. A saved window preset or a complete set of `lif_b1`, `lif_b2`, and `lif_reference_wavelength_m` uses the existing Rigg formula.
 
 ## 3. Run the analysis
 
+Note: Never include literal `<` `>` or `[` `]` syntax brackets when typing PowerShell commands — use real paths.
+
 ```powershell
 # Single file with automatic delimiter, header & 1-3 voltage column mapping (col 0 = time)
 pdv analyze "waveforms\shot01.dat" --auto-columns --time-unit s --voltage-units V `
   --wavelength-m 1.55e-6 --angle-deg 0 --window-material LiF --out "results\shot01"
 
-# Single file or directory batch with explicit experiment.json
-pdv analyze "waveforms\shot01.csv" --config "experiment.json" --out "results\shot01"
-pdv batch "waveforms" --config "experiment.json" --out "results\batch" --pattern "*.csv"
+# Single file or multi-format directory batch (.csv + .dat + .txt together)
+pdv analyze "waveforms\shot01.csv" --config "experiment.toml" --out "results\shot01"
+pdv batch "waveforms" --config "experiment.toml" --out "results\batch" --pattern "*.csv;*.dat"
 ```
 
 Useful optional flags:
+- `--preprocess-filter {none,demean,highpass,lowpass,bandpass,remove_sinusoid}`, `--preprocess-order <1..12>`, `--preprocess-low-freq-hz <Hz>`, `--preprocess-high-freq-hz <Hz>`, `--preprocess-median-samples <odd>`
 - `--time-origin {absolute,event}` and `--event-reference-time-s <seconds>`
 - `--no-pre-event-display` (disable pre-event 0 platform in `velocity_display.csv`)
 - `--no-auto-band-retry` (disable automatic stepped lower-bound retry `[0.20, 0.35, 0.50]` GHz when default search yields `< 5%` measured due to `peak_at_band_boundary`)
 - `--acceleration` (opt-in `acceleration.csv`; acceleration is OFF by default)
-- `--full-diagnostics` (opt-in legacy `<tok>_detail.csv`; omitted by default)
+- `--full-diagnostics` (opt-in legacy `<tok>_detail.csv` including `velocity_uncertainty_m_s`; omitted by default)
 
 If overriding storage with `PDV_STUDIO_USERDATA_DIR`, point it at a separate writable folder — **never** inside the `--out` result directory. Use a fresh non-existing/empty `--out` directory for each run.
 
@@ -56,8 +59,8 @@ Both `pdv analyze` and the desktop GUI export the same 5 files into the result d
 
 - `velocity_raw.csv`: Unfiltered working corrected velocity (`<tok>_raw_velocity_m_s`). Never smoothed or quality-gated.
 - `velocity_gated.csv`: Formal quality-gated corrected velocity (`signal_state == measured` and finite). Non-passing frames are written as **empty cells `""`** (never `"nan"`) so OriginPro/Excel import numeric columns cleanly with breaks across gaps.
-- `velocity_display.csv`: Ready-to-plot derived curve from measured frames: 3-frame `[1,2,1]/4` interior smoothing preserving segment endpoints, linear bridging across short internal gaps `<= 5` frames only, and traceable pre-event `0` platform (all empty if 0 frames passed).
-- `run_summary.json`: Consolidated provenance, source SHA-256, inferred sample rate, `quality` stats, `auto_band_retry` trace, `display_processing` provenance (including `bridged_intervals` and `pre_event_source`), warnings, and `outputs`.
+- `velocity_display.csv`: **Gapless** ready-to-plot OriginPro curve anchored on measured frames (endpoint-preserving `[1,2,1]/4` smoothing + linear `<= 5`-frame bridging + traceable pre-event `0` platform), with all remaining in-window unmeasured intervals (`> 5` frames, unmeasured tails, or `0`-measured files) backfilled smoothly from Working Ridge so curves plot without breaks.
+- `run_summary.json`: Consolidated provenance, source SHA-256, inferred sample rate, `quality` stats (including `dolan_2010_uncertainty`), `auto_band_retry` trace, `display_processing` provenance (`bridged_intervals`, `backfilled_intervals`, `pre_event_source`, `gapless_working_backfill`), `preprocessing`, warnings, and `outputs`.
 - `spectrogram_ridge.png`: Spectrogram(s) clamped to resolved `[f_min, f_max]` GHz overlaid with dashed `Working ridge` and solid red `Formal gated ridge`, plus measured pass-rate header.
 
 ## 5. Review signal quality & warnings

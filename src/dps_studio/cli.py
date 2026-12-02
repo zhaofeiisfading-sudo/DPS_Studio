@@ -6,9 +6,10 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import sys
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from dps_studio.cli_config import (
     optional_bool,
     optional_number,
     optional_text,
+    preprocessing_config,
     read_config,
     read_experiment,
 )
@@ -46,6 +48,11 @@ from dps_studio.core.io.delimited_preview import (
     preview_delimited_file,
 )
 from dps_studio.core.models.exceptions import DPSStudioError
+from dps_studio.core.preprocessing import (
+    PreprocessFilterType,
+    preprocess_records,
+    preprocessing_metadata,
+)
 from dps_studio.core.quality import SignalState
 from dps_studio.core.time_frequency import STFTResult
 from dps_studio.core.workflow import (
@@ -154,12 +161,27 @@ def _parser() -> argparse.ArgumentParser:
     )
     acceleration.add_argument("--no-acceleration", dest="include_acceleration", action="store_false")
     analyze.add_argument("--acceleration-fit-window-s", type=float)
+    preproc = analyze.add_argument_group("optional time-domain preprocessing")
+    preproc.add_argument(
+        "--preprocess-filter",
+        choices=tuple(item.value for item in PreprocessFilterType),
+        default=None,
+        help="Optional waveform filter (default: none).",
+    )
+    preproc.add_argument("--preprocess-order", type=int, default=None, help="Butterworth filter order (1..12).")
+    preproc.add_argument("--preprocess-low-freq-hz", type=float, default=None, help="High-pass / band-pass lower cutoff in Hz.")
+    preproc.add_argument("--preprocess-high-freq-hz", type=float, default=None, help="Low-pass / band-pass upper cutoff in Hz.")
+    preproc.add_argument("--preprocess-median-samples", type=int, default=None, help="Odd median spike-filter width (1 = off).")
 
     batch = commands.add_parser("batch", help="Analyze matching files in a directory.")
     batch.add_argument("input_dir", type=Path)
     batch.add_argument("--config", type=Path, required=True)
     batch.add_argument("--out", type=Path, required=True, help="Root for per-file result directories.")
-    batch.add_argument("--pattern", default="*.csv", help="File glob (default: *.csv).")
+    batch.add_argument(
+        "--pattern",
+        default="*.csv",
+        help="File glob or semicolon/comma-separated globs (e.g. '*.csv;*.dat'; default: *.csv).",
+    )
     return parser
 
 
@@ -599,6 +621,7 @@ def _analyze(
     ) = _resolve_config_and_preview(source_resolved, config)
 
     experiment = read_experiment(resolved_config)
+    preproc_cfg = preprocessing_config(resolved_config)
     output_resolved = _writable_path(output).resolve()
     source_hash = _sha256(source_resolved)
     defaults = application_resource_path("configs", "pdv_studio_defaults.toml")
@@ -642,6 +665,9 @@ def _analyze(
         )
         extra_warnings.append(msg)
         print(f"pdv analyze: warning: {msg}", file=sys.stderr)
+
+    if preproc_cfg.is_active:
+        records = preprocess_records(records, preproc_cfg)
 
     record_start = max(record.start_time_s for record in records.values())
     record_end = min(record.end_time_s for record in records.values())
@@ -786,6 +812,7 @@ def _analyze(
                     "include_acceleration": include_acceleration,
                     "acceleration_fit_window_s": fit_window,
                     "full_diagnostics": include_full_diagnostics,
+                    "preprocessing": preprocessing_metadata(preproc_cfg),
                 },
                 auto_band_retry=retry_report,
                 extra_warnings=tuple(extra_warnings),
@@ -847,20 +874,55 @@ def _analyze(
     return report
 
 
-def _batch(directory: Path, output_root: Path, config: Mapping[str, object], pattern: str) -> int:
+def discover_batch_inputs(directory: Path, pattern: str) -> list[Path]:
+    """Discover regular files matching one or more semicolon/comma-separated globs."""
     source_dir = directory.expanduser().resolve()
     if not source_dir.is_dir():
         raise ValueError(f"Batch input directory does not exist: {source_dir}")
-    sources = sorted(source for source in source_dir.glob(pattern) if source.is_file())
+    patterns = [
+        item.strip()
+        for chunk in pattern.split(";")
+        for item in chunk.split(",")
+        if item.strip()
+    ]
+    if not patterns:
+        patterns = ["*.csv"]
+    seen: dict[str, Path] = {}
+    for pat in patterns:
+        for candidate in source_dir.glob(pat):
+            if candidate.is_file():
+                resolved = candidate.resolve()
+                key = os.path.normcase(str(resolved))
+                seen.setdefault(key, resolved)
+    return sorted(seen.values(), key=lambda item: item.name.casefold())
+
+
+def run_batch_analysis(
+    directory: Path,
+    output_root: Path,
+    config: Mapping[str, object],
+    pattern: str = "*.csv",
+    *,
+    progress_callback: Callable[[int, int, Path, str, str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    error_callback: Callable[[Path, Exception], None] | None = None,
+) -> dict[str, Any]:
+    """Run headless analysis over matching files in a directory and write batch_summary.json."""
+    source_dir = directory.expanduser().resolve()
+    sources = discover_batch_inputs(source_dir, pattern)
     output = _writable_path(output_root)
     output.mkdir(parents=True, exist_ok=True)
     summary_path = output / "batch_summary.json"
     if summary_path.exists() or summary_path.is_symlink():
         raise FileExistsError(f"Batch summary already exists: {summary_path}")
     stems = Counter(source.stem.casefold() for source in sources)
-    items = []
+    items: list[dict[str, object]] = []
     failed = 0
-    for source in sources:
+    cancelled = False
+    for index, source in enumerate(sources, start=1):
+        if cancel_check is not None and cancel_check():
+            cancelled = True
+            break
         destination = output / source.stem
         try:
             if source.stem.casefold() == summary_path.name:
@@ -878,7 +940,10 @@ def _batch(directory: Path, output_root: Path, config: Mapping[str, object], pat
                     "error": str(exc),
                 }
             )
-            print(f"pdv batch: {source}: {exc}", file=sys.stderr)
+            if error_callback is not None:
+                error_callback(source, exc)
+            if progress_callback is not None:
+                progress_callback(index, len(sources), source, "failed", str(exc))
         else:
             items.append(
                 {
@@ -887,20 +952,35 @@ def _batch(directory: Path, output_root: Path, config: Mapping[str, object], pat
                     "status": "ok",
                 }
             )
-    _write_json(
-        summary_path,
-        {
-            "command": "batch",
-            "software_version": __version__,
-            "input_directory": str(source_dir),
-            "pattern": pattern,
-            "total": len(sources),
-            "succeeded": len(sources) - failed,
-            "failed": failed,
-            "results": items,
-        },
+            if progress_callback is not None:
+                progress_callback(index, len(sources), source, "ok", str(destination))
+    succeeded = sum(1 for item in items if item["status"] == "ok")
+    summary: dict[str, Any] = {
+        "command": "batch",
+        "software_version": __version__,
+        "input_directory": str(source_dir),
+        "output_directory": str(output),
+        "pattern": pattern,
+        "total": len(sources),
+        "processed": len(items),
+        "succeeded": succeeded,
+        "failed": failed,
+        "cancelled": cancelled,
+        "results": items,
+    }
+    _write_json(summary_path, summary)
+    return summary
+
+
+def _batch(directory: Path, output_root: Path, config: Mapping[str, object], pattern: str) -> int:
+    summary = run_batch_analysis(
+        directory,
+        output_root,
+        config,
+        pattern,
+        error_callback=lambda source, exc: print(f"pdv batch: {source}: {exc}", file=sys.stderr),
     )
-    return int(failed > 0)
+    return int(int(summary["failed"]) > 0)
 
 
 if __name__ == "__main__":

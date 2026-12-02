@@ -134,13 +134,16 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     assert curve.pre_event_source == "stream_event_candidate"
     assert curve.pre_event_time_s == pytest.approx(cand_t)
 
-    # Pre-event platform strictly before cand_t, gap between cand_t and base stays NaN
+    # Pre-event platform strictly before cand_t; gap between cand_t and base backfilled from working ridge
     before_cand = time_s < cand_t
     assert np.any(before_cand)
     np.testing.assert_array_equal(curve.values[before_cand], 0.0)
-    assert np.all(np.isnan(curve.values[~before_cand & (np.arange(n) < base)]))
+    assert np.all(np.isfinite(curve.values))
+    assert curve.backfilled_frame_count > 0
+    assert (base + 10, base + 15) in curve.backfilled_intervals
+    assert (base + 19, n - 1) in curve.backfilled_intervals
 
-    # Endpoints preserved & interior [1,2,1]/4 smoothed
+    # Endpoints preserved & interior [1,2,1]/4 smoothed for measured segments
     assert curve.values[base] == pytest.approx(100.0)
     assert curve.values[base + 1] == pytest.approx(0.25 * 100 + 0.5 * 120 + 0.25 * 100)
     assert curve.values[base + 2] == pytest.approx(0.25 * 120 + 0.5 * 100 + 0.25 * 140)
@@ -152,25 +155,49 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     assert curve.values[base + 8] == pytest.approx(180.0)
     assert curve.values[base + 9] == pytest.approx(200.0)
 
-    # Gap > 5 stays NaN; after last measured frame stays NaN
-    assert np.all(np.isnan(curve.values[base + 10 : base + 16]))
+    # Gap > 5 and trailing unmeasured frames backfilled smoothly from working ridge (endpoints preserved)
+    continuous = analysis.continuous_corrected_velocity_m_s
+    assert curve.values[base + 10] == pytest.approx(float(continuous[base + 10]))
+    assert curve.values[base + 11] == pytest.approx(
+        0.25 * float(continuous[base + 10])
+        + 0.5 * float(continuous[base + 11])
+        + 0.25 * float(continuous[base + 12])
+    )
+    assert curve.values[base + 15] == pytest.approx(float(continuous[base + 15]))
     assert curve.values[base + 16] == pytest.approx(300.0)
     assert curve.values[base + 17] == pytest.approx(320.0)
     assert curve.values[base + 18] == pytest.approx(300.0)
-    assert np.all(np.isnan(curve.values[base + 19 :]))
+    assert np.all(np.isfinite(curve.values[base + 19 :]))
 
 
-def test_build_display_velocity_curve_zero_measured_never_fabricates() -> None:
+def test_build_display_velocity_curve_zero_measured_backfills_working_ridge() -> None:
     analysis = _make_dual_analyses()["pdv_channel_1"]
     n = analysis.stft_result.time_s.size
     zero_states = [SignalState.PEAK_AT_BAND_BOUNDARY] * n
     synthetic = _with_synthetic_states(analysis, zero_states, np.full(n, np.nan))
     curve = build_display_velocity_curve(synthetic, pre_event_display_enabled=True)
     assert curve.measured_frames == 0
-    assert curve.pre_event_source == "no_measured_frames"
+    assert curve.pre_event_source in {"stream_event_candidate", "no_measured_frames_working_fallback"}
     assert curve.bridged_gap_count == 0
     assert curve.bridged_intervals == ()
-    assert np.all(np.isnan(curve.values))
+    assert curve.backfilled_frame_count > 0
+    assert np.all(np.isfinite(curve.values))
+
+    no_cand = replace(
+        synthetic,
+        stream_event_candidates=replace(
+            synthetic.stream_event_candidates,
+            segment_assessments=(),
+            primary_candidate_segment_id=None,
+            primary_candidate_time_s=None,
+        ),
+    )
+    fallback_curve = build_display_velocity_curve(no_cand, pre_event_display_enabled=True)
+    assert fallback_curve.measured_frames == 0
+    assert fallback_curve.pre_event_source == "no_measured_frames_working_fallback"
+    assert fallback_curve.backfilled_frame_count == n
+    assert fallback_curve.backfilled_intervals == ((0, n - 1),)
+    assert np.all(np.isfinite(fallback_curve.values))
 
 
 def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path: Path) -> None:
@@ -245,6 +272,13 @@ def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path:
     assert any(row["ch1_gated_velocity_m_s"] == "" for row in gated_rows)
     assert any(row["ch1_gated_velocity_m_s"] != "" for row in gated_rows)
 
+    with report.velocity_display_csv_path.open(encoding="utf-8", newline="") as handle:
+        display_rows = list(csv.DictReader(handle))
+    assert all(
+        row["ch1_display_velocity_m_s"] != "" and row["ch2_display_velocity_m_s"] != ""
+        for row in display_rows
+    )
+
     summary = json.loads(report.run_summary_json_path.read_text(encoding="utf-8"))
     assert summary["schema_version"] == BUNDLE_SCHEMA_VERSION
     assert summary["software_version"] == __version__
@@ -252,6 +286,8 @@ def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path:
     assert summary["outputs"]["acceleration_csv"] is None
     assert summary["outputs"]["detail_csvs"] == {}
     assert summary["display_processing"]["pdv_channel_1"]["pre_event_source"] == "manual"
+    assert summary["display_processing"]["pdv_channel_1"]["gapless_working_backfill"] is True
+    assert "dolan_2010_uncertainty" in summary["quality"]["pdv_channel_1"]
 
     # Next allocation does not overwrite
     next_dir = allocate_bundle_directory(

@@ -54,6 +54,15 @@ from PySide6.QtWidgets import (
 )
 
 from dps_studio import __version__
+from dps_studio.cli_config import (
+    analysis_overrides,
+    optional_bool,
+    optional_number,
+    optional_text,
+    preprocessing_config as cli_preprocessing_config,
+    read_config,
+    write_cli_config,
+)
 from dps_studio.core.analysis_profiles import (
     AnalysisParameterOverrides,
     AnalysisProfile,
@@ -74,6 +83,11 @@ from dps_studio.core.physics import (
     LiFWindowCorrectionModel,
     VelocityCorrectionConfig,
     WindowMaterial,
+)
+from dps_studio.core.preprocessing import (
+    PreprocessFilterType,
+    SignalPreprocessingConfig,
+    preprocessing_metadata,
 )
 from dps_studio.core.physics.exceptions import VelocityError
 from dps_studio.core.physics.window_presets import (
@@ -109,6 +123,8 @@ from dps_studio.gui.analysis_session import (
     RidgeSearchRegion,
 )
 from dps_studio.gui.advanced_parameters_dialog import AdvancedParametersDialog
+from dps_studio.gui.batch_dialog import BatchAnalysisDialog
+from dps_studio.gui.overview_view import OverviewQuadView
 from dps_studio.gui.data_controller import DataImportController, SignalLoadRequest
 from dps_studio.gui.display_preferences import DisplayPreferences
 from dps_studio.gui.feedback_dialog import FeedbackDialog
@@ -215,6 +231,7 @@ class MainWindow(QMainWindow):
         self._startup_update_result: UpdateCheck | None = None
         self._update_dialog: UpdateDialog | None = None
         self._feedback_dialog: FeedbackDialog | None = None
+        self._batch_dialog: BatchAnalysisDialog | None = None
         self._display_preferences = DisplayPreferences(self._settings)
         self._window_preset_repository = (
             window_preset_repository or WindowPresetRepository(window_preset_path())
@@ -243,6 +260,7 @@ class MainWindow(QMainWindow):
         self._parameters_valid = False
         self._parameter_error = self.tr("默认科学参数尚未加载。")
         self._updating_parameter_controls = False
+        self._had_computed_results_for_loaded_data = False
         self._correction_display_snapshot: tuple[float, float, float, float] | None = None
 
         self.setObjectName("mainWindow")
@@ -323,6 +341,7 @@ class MainWindow(QMainWindow):
         self._sync_export_time_origin_controls()
         self.raw_signal_view.set_records(result.records)
         self.raw_signal_view.analysis_region.setVisible(True)
+        self.overview_view.set_records(self._session.records)
         range_start, range_end = self._session.data_bounds_s()
         self.analysis_range_panel.set_data_bounds(range_start, range_end)
         self._populate_data_summary(result)
@@ -340,8 +359,11 @@ class MainWindow(QMainWindow):
                 for name, record in result.records.items()
             )
         )
+        self._had_computed_results_for_loaded_data = False
+        self.stale_result_banner.hide()
         self._workflow_state = WorkflowState.DATA_LOADED
         self._unsaved_changes = False
+        self._sync_preprocessing_controls()
         self._clear_result_presentation(
             self.tr("已加载数据。")
         )
@@ -447,7 +469,13 @@ class MainWindow(QMainWindow):
             run_configuration.parameters,
             editable=True,
         )
+        self._had_computed_results_for_loaded_data = False
+        self.stale_result_banner.hide()
         self._updating_parameter_controls = False
+        self._sync_preprocessing_controls()
+        if self._session.raw_records:
+            self.raw_signal_view.set_records(self._session.records)
+            self.overview_view.set_records(self._session.records)
         self._validate_current_parameters()
         self._sync_velocity_correction_controls()
         self._sync_export_time_origin_controls()
@@ -572,7 +600,23 @@ class MainWindow(QMainWindow):
         self.action_export.setToolTip(
             self.tr("查看当前有效结果并设置导出参数。")
         )
+        self.action_batch_analysis = QAction(
+            vector_icon("batch"),
+            self.tr("批量处理…"),
+            self,
+        )
+        self.action_batch_analysis.setObjectName("actionBatchAnalysis")
+        self.action_batch_analysis.setToolTip(
+            self.tr("对文件夹内的 .csv / .dat / .txt 波形文件执行统一批处理与无断点曲线导出。")
+        )
 
+        self.action_export_analysis_config = QAction(
+            self.tr("保存参数配置…"),
+            self,
+        )
+        self.action_export_analysis_config.setObjectName(
+            "actionExportAnalysisConfiguration"
+        )
         self.action_import_analysis_config = QAction(
             self.tr("导入配置…"),
             self,
@@ -622,6 +666,7 @@ class MainWindow(QMainWindow):
         self.file_menu.setObjectName("fileMenu")
         self.file_menu.addAction(self.action_open_data)
         self.file_menu.addAction(self.action_export)
+        self.file_menu.addAction(self.action_batch_analysis)
         self.file_menu.addSeparator()
         self.file_menu.addAction(self.action_exit)
 
@@ -629,6 +674,8 @@ class MainWindow(QMainWindow):
         self.analysis_menu.setObjectName("analysisMenu")
         self.analysis_menu.addAction(self.action_quick_analysis)
         self.analysis_menu.addAction(self.action_full_automatic)
+        self.analysis_menu.addSeparator()
+        self.analysis_menu.addAction(self.action_batch_analysis)
 
         self.view_menu = self.menuBar().addMenu(self.tr("视图"))
         self.view_menu.setObjectName("viewMenu")
@@ -638,6 +685,9 @@ class MainWindow(QMainWindow):
         self.settings_menu.setObjectName("settingsMenu")
         self.analysis_parameters_menu = QMenu(self.tr("分析参数"), self)
         self.analysis_parameters_menu.setObjectName("analysisParametersMenu")
+        self.analysis_parameters_menu.addAction(
+            self.action_export_analysis_config
+        )
         self.analysis_parameters_menu.addAction(
             self.action_import_analysis_config
         )
@@ -669,6 +719,7 @@ class MainWindow(QMainWindow):
         self.main_toolbar.addAction(self.action_open_data)
         self.main_toolbar.addAction(self.action_quick_analysis)
         self.main_toolbar.addAction(self.action_export)
+        self.main_toolbar.addAction(self.action_batch_analysis)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.main_toolbar.addWidget(spacer)
@@ -719,6 +770,8 @@ class MainWindow(QMainWindow):
         self.science_tabs.addTab(self.comparison_view, self.tr("结果比较"))
         self.acceleration_view = AccelerationView()
         self.science_tabs.insertTab(4, self.acceleration_view, self.tr("加速度曲线"))
+        self.overview_view = OverviewQuadView()
+        self.science_tabs.addTab(self.overview_view, self.tr("四视图"))
         self._last_science_view: QWidget = self.raw_signal_view
 
         self.parameter_panel = QWidget()
@@ -726,6 +779,13 @@ class MainWindow(QMainWindow):
         parameter_layout = QVBoxLayout(self.parameter_panel)
         parameter_layout.setContentsMargins(0, 0, 0, 0)
         parameter_layout.setSpacing(0)
+        self.stale_result_banner = StatusBanner("warning")
+        self.stale_result_banner.setObjectName("staleResultBanner")
+        self.stale_result_banner.label.setText(
+            self.tr("参数已修改，先前计算结果已失效，请重新运行分析。")
+        )
+        self.stale_result_banner.hide()
+        parameter_layout.addWidget(self.stale_result_banner)
         self.common_analysis_panel = self._build_common_analysis_panel()
         self.parameter_stack = QStackedWidget()
         self.parameter_stack.setObjectName("parameterStack")
@@ -843,6 +903,16 @@ class MainWindow(QMainWindow):
         self.advanced_parameters_button.setEnabled(False)
         buttons.addWidget(self.advanced_parameters_button)
         layout.addLayout(buttons)
+        config_io_buttons = QHBoxLayout()
+        self.export_config_button = QPushButton(self.tr("保存配置…"))
+        self.export_config_button.setObjectName("exportConfigButton")
+        self.export_config_button.clicked.connect(self.action_export_analysis_config.trigger)
+        self.import_config_button = QPushButton(self.tr("导入配置…"))
+        self.import_config_button.setObjectName("importConfigButton")
+        self.import_config_button.clicked.connect(self.action_import_analysis_config.trigger)
+        config_io_buttons.addWidget(self.export_config_button)
+        config_io_buttons.addWidget(self.import_config_button)
+        layout.addLayout(config_io_buttons)
         self.compute_stft_button = QPushButton(self.tr("计算时频图"))
         self.compute_stft_button.setObjectName("computeSpectrogramButton")
         self.compute_stft_button.setDefault(True)
@@ -888,6 +958,63 @@ class MainWindow(QMainWindow):
         self.range_card = InspectorCard(self.tr("分析范围"))
         self.range_card.body_layout.addWidget(self.analysis_range_panel.range_controls)
         data_layout.addWidget(self.range_card)
+        self.preprocess_section = CollapsibleSection(self.tr("信号预处理…"), expanded=False)
+        self.preprocess_section.toggle_button.setObjectName("preprocessSectionToggle")
+        preproc_form = QFormLayout()
+        self.preprocess_section.add_form(preproc_form) if hasattr(self.preprocess_section, 'add_form') else self.preprocess_section.body_layout.addLayout(preproc_form)
+        self.preprocess_filter_combo = QComboBox()
+        self.preprocess_filter_combo.setObjectName("preprocessFilterCombo")
+        for f_val, f_label in (
+            (PreprocessFilterType.NONE.value, self.tr("无（原始信号）")),
+            (PreprocessFilterType.DEMEAN.value, self.tr("去直流均值")),
+            (PreprocessFilterType.HIGHPASS.value, self.tr("高通滤波")),
+            (PreprocessFilterType.LOWPASS.value, self.tr("低通滤波")),
+            (PreprocessFilterType.BANDPASS.value, self.tr("带通滤波")),
+            (PreprocessFilterType.REMOVE_SINUSOID.value, self.tr("去除静态正弦基线 (SIRHEN)")),
+        ):
+            self.preprocess_filter_combo.addItem(f_label, f_val)
+        self.preprocess_order_spin = QSpinBox()
+        self.preprocess_order_spin.setObjectName("preprocessOrderSpin")
+        self.preprocess_order_spin.setRange(1, 12)
+        self.preprocess_order_spin.setValue(4)
+        self.preprocess_low_freq_spin = _CompactDoubleSpinBox(minimum_decimals=1)
+        self.preprocess_low_freq_spin.setObjectName("preprocessLowFreqMhz")
+        self.preprocess_low_freq_spin.setRange(0.001, 500000.0)
+        self.preprocess_low_freq_spin.setDecimals(3)
+        self.preprocess_low_freq_spin.setSingleStep(10.0)
+        self.preprocess_low_freq_spin.setValue(50.0)
+        self.preprocess_low_freq_spin.setSuffix(" MHz")
+        self.preprocess_high_freq_spin = _CompactDoubleSpinBox(minimum_decimals=1)
+        self.preprocess_high_freq_spin.setObjectName("preprocessHighFreqMhz")
+        self.preprocess_high_freq_spin.setRange(0.001, 500000.0)
+        self.preprocess_high_freq_spin.setDecimals(3)
+        self.preprocess_high_freq_spin.setSingleStep(100.0)
+        self.preprocess_high_freq_spin.setValue(5000.0)
+        self.preprocess_high_freq_spin.setSuffix(" MHz")
+        self.preprocess_median_spin = QSpinBox()
+        self.preprocess_median_spin.setObjectName("preprocessMedianSamples")
+        self.preprocess_median_spin.setRange(1, 51)
+        self.preprocess_median_spin.setSingleStep(2)
+        self.preprocess_median_spin.setValue(1)
+        self.preprocess_median_spin.setSpecialValueText(self.tr("关闭 (1)"))
+        self.preprocess_median_spin.setSuffix(self.tr(" 点"))
+        preproc_form.addRow(self.tr("滤波类型"), self.preprocess_filter_combo)
+        preproc_form.addRow(self.tr("阶数"), self.preprocess_order_spin)
+        preproc_form.addRow(self.tr("下限截止"), self.preprocess_low_freq_spin)
+        preproc_form.addRow(self.tr("上限截止"), self.preprocess_high_freq_spin)
+        preproc_form.addRow(self.tr("中值去刺"), self.preprocess_median_spin)
+        preproc_buttons = QHBoxLayout()
+        self.apply_preprocess_button = QPushButton(self.tr("应用预处理"))
+        self.apply_preprocess_button.setObjectName("applyPreprocessButton")
+        self.reset_preprocess_button = QPushButton(self.tr("恢复原始波形"))
+        self.reset_preprocess_button.setObjectName("resetPreprocessButton")
+        preproc_buttons.addWidget(self.apply_preprocess_button)
+        preproc_buttons.addWidget(self.reset_preprocess_button)
+        self.preprocess_section.body_layout.addLayout(preproc_buttons)
+        self.preprocess_status_label = self._notice(self.tr("当前：未启用滤波（原始波形）"))
+        self.preprocess_status_label.setObjectName("preprocessStatusLabel")
+        self.preprocess_section.body_layout.addWidget(self.preprocess_status_label)
+        data_layout.addWidget(self.preprocess_section)
         data_layout.addWidget(self.common_analysis_panel)
         self.analysis_range_label = QLabel("—")
         self.quality_source_label = QLabel(self.tr("内置默认质量配置"))
@@ -1466,12 +1593,16 @@ class MainWindow(QMainWindow):
         self.raw_signal_view.open_data_requested.connect(self.action_open_data.trigger)
         self.action_open_data.triggered.connect(self._open_data)
         self.action_export.triggered.connect(self._show_review_and_export)
+        self.action_batch_analysis.triggered.connect(self._open_batch_dialog)
         self.action_quick_analysis.triggered.connect(self.run_quick_analysis)
         self.action_full_automatic.triggered.connect(self.run_automatic_analysis)
         self.action_automatic.triggered.connect(self.run_automatic_analysis)
         self.action_guided.triggered.connect(self._activate_guided_analysis)
         self.action_run_stft.triggered.connect(self.run_stft_analysis)
         self.action_run_ridge.triggered.connect(self.run_staged_automatic_analysis)
+        self.action_export_analysis_config.triggered.connect(
+            self._export_analysis_config
+        )
         self.action_import_analysis_config.triggered.connect(
             self._choose_analysis_config
         )
@@ -1642,6 +1773,14 @@ class MainWindow(QMainWindow):
             region_control.valueChanged.connect(
                 self._ridge_search_region_numeric_changed
             )
+        self.preprocess_filter_combo.currentIndexChanged.connect(
+            self._update_preprocess_field_states
+        )
+        self.preprocess_median_spin.editingFinished.connect(
+            self._normalize_preprocess_median
+        )
+        self.apply_preprocess_button.clicked.connect(self._apply_preprocessing)
+        self.reset_preprocess_button.clicked.connect(self._reset_preprocessing)
         self.restore_preset_button.clicked.connect(self._restore_selected_preset)
         self.advanced_parameters_button.clicked.connect(
             self._show_advanced_parameters
@@ -1696,6 +1835,8 @@ class MainWindow(QMainWindow):
             row = 1
         elif view is self.velocity_view and self.workflow_navigation.currentRow() == 3:
             return
+        elif view is self.overview_view:
+            return
         else:
             row = 2
         item = self.workflow_navigation.item(row)
@@ -1722,6 +1863,7 @@ class MainWindow(QMainWindow):
         )
         self.spectrogram_view.set_colormap(normalized)
         self.ridge_view.set_colormap(normalized)
+        self.overview_view.set_colormap(normalized)
 
     def _analysis_boundary_hovered(self, hovered: bool) -> None:
         message = self.tr("拖动以调整分析范围")
@@ -1930,21 +2072,189 @@ class MainWindow(QMainWindow):
         self.statusBar().clearMessage()
         self._busy_changed(False)
 
+    def current_parameter_config_dict(self) -> dict[str, object]:
+        """Snapshot current scientific/preprocessing settings in CLI-compatible flat schema."""
+        config = self._session.run_configuration
+        if config is None:
+            base = PresetRepository.load_default(
+                repository_root=self._repository_root
+            ).configuration
+            default_prof = base.analysis.default_profile
+            return {
+                "auto_columns": True,
+                "time_unit": "s",
+                "voltage_units": "V",
+                "vacuum_wavelength_m": base.analysis.vacuum_wavelength_m,
+                "measurement_angle_deg": math.degrees(base.velocity_correction.measurement_angle_rad),
+                "window_material": base.velocity_correction.window_material.value,
+                "profile": default_prof.profile_id.value,
+                "preprocess_filter": PreprocessFilterType.NONE.value,
+            }
+        params = config.parameters
+        correction = config.velocity_correction_config
+        preproc = config.preprocessing_config
+        out: dict[str, object] = {
+            "auto_columns": True,
+            "time_unit": "s",
+            "voltage_units": "V",
+            "vacuum_wavelength_m": params.vacuum_wavelength_m,
+            "measurement_angle_deg": math.degrees(correction.measurement_angle_rad),
+            "window_material": correction.window_material.value,
+            "profile": params.base_profile.profile_id.value,
+            "window_name": params.window_name,
+            "window_length_samples": params.window_length_samples,
+            "overlap_samples": params.overlap_samples,
+            "nfft": params.nfft,
+            "minimum_frequency_hz": params.minimum_frequency_hz,
+            "maximum_frequency_hz": params.maximum_frequency_hz,
+            "pre_event_display": config.enable_pre_event_display,
+            "preprocess_filter": preproc.filter_type.value,
+            "preprocess_order": preproc.filter_order,
+            "preprocess_median_samples": preproc.median_kernel_samples,
+        }
+        if preproc.low_cutoff_hz is not None:
+            out["preprocess_low_freq_hz"] = preproc.low_cutoff_hz
+        if preproc.high_cutoff_hz is not None:
+            out["preprocess_high_freq_hz"] = preproc.high_cutoff_hz
+        if correction.window_material is WindowMaterial.LIF and correction.lif_model != LIF_RIGG_2014_1550NM:
+            out["lif_b1"] = correction.lif_model.b1
+            out["lif_b2"] = correction.lif_model.b2
+            out["lif_reference_wavelength_m"] = correction.lif_model.reference_wavelength_m
+        return out
+
+    def export_parameter_config_to_path(self, path: Path) -> None:
+        """Save current GUI scientific & preprocessing configuration to .toml or .json."""
+        write_cli_config(path, self.current_parameter_config_dict())
+        self._append_log(
+            self.tr("已导出参数配置：{path}").format(path=path)
+        )
+
+    def import_parameter_config_from_path(self, path: Path) -> None:
+        """Load either a full workflow TOML or a flat CLI .toml/.json config."""
+        raw = read_config(path)
+        if path.suffix.lower() == ".toml" and isinstance(raw.get("analysis"), Mapping):
+            configuration = load_workflow_config(path, repository_root=self._repository_root)
+            self.set_analysis_configuration(configuration)
+            return
+
+        base_repo = PresetRepository.load_default(repository_root=self._repository_root)
+        self.set_analysis_configuration(base_repo.configuration)
+        profile_key = optional_text(raw, "profile")
+        if profile_key is not None:
+            by_id = {p.profile_id.value: p for p in base_repo.profiles}
+            if profile_key not in by_id:
+                raise ValueError(f"Unknown profile {profile_key!r}.")
+            self._session.set_profile(by_id[profile_key])
+
+        overrides = analysis_overrides(raw)
+        wavelength = optional_number(raw, "vacuum_wavelength_m")
+        if wavelength is not None:
+            overrides = replace(overrides, vacuum_wavelength_m=wavelength)
+        self._session.set_analysis_overrides(overrides)
+        self._constrain_search_band_to_records()
+
+        win_mat = optional_text(raw, "window_material")
+        deg = optional_number(raw, "measurement_angle_deg")
+        rad = optional_number(raw, "measurement_angle_rad")
+        b1 = optional_number(raw, "lif_b1")
+        b2 = optional_number(raw, "lif_b2")
+        b_ref = optional_number(raw, "lif_reference_wavelength_m")
+        run_cfg = self._session.run_configuration
+        if run_cfg is not None and any(
+            item is not None for item in (win_mat, deg, rad, b1, b2, b_ref)
+        ):
+            cur_corr = run_cfg.velocity_correction_config
+            material = cur_corr.window_material
+            lif_model = cur_corr.lif_model
+            if win_mat is not None:
+                if win_mat.casefold() == "none":
+                    material = WindowMaterial.NONE
+                elif win_mat.casefold() == "lif":
+                    material = WindowMaterial.LIF
+                else:
+                    presets = WindowPresetRepository(window_preset_path()).load()
+                    by_name = {k.casefold(): v for k, v in presets.items()}
+                    if win_mat.casefold() not in by_name:
+                        raise ValueError(f"Unknown window preset {win_mat!r}.")
+                    material = WindowMaterial.LIF
+                    lif_model = by_name[win_mat.casefold()]
+            if any(v is not None for v in (b1, b2, b_ref)):
+                lif_model = replace(
+                    lif_model,
+                    b1=lif_model.b1 if b1 is None else b1,
+                    b2=lif_model.b2 if b2 is None else b2,
+                    reference_wavelength_m=(
+                        lif_model.reference_wavelength_m if b_ref is None else b_ref
+                    ),
+                )
+            angle_rad = (
+                math.radians(deg) if deg is not None
+                else (rad if rad is not None else cur_corr.measurement_angle_rad)
+            )
+            self._session.set_velocity_correction_config(
+                VelocityCorrectionConfig(
+                    window_material=material,
+                    measurement_angle_rad=angle_rad,
+                    lif_model=lif_model,
+                )
+            )
+
+        pre_ev = optional_bool(raw, "pre_event_display")
+        if pre_ev is not None and self._session.run_configuration is not None:
+            self._session.set_display_velocity_configuration(
+                enabled=pre_ev,
+                pre_event_display_velocity_m_s=self._session.run_configuration.pre_event_display_velocity_m_s,
+            )
+
+        preproc_cfg = cli_preprocessing_config(raw)
+        self._session.set_preprocessing_config(preproc_cfg)
+
+        updated = self._session.run_configuration
+        if updated is not None:
+            self._set_parameter_controls(updated.parameters, editable=True)
+            self._sync_profile_combo_for_parameters(updated.parameters)
+        self._sync_velocity_correction_controls()
+        self._sync_velocity_correction_warning()
+        self._sync_preprocessing_controls()
+        if self._session.raw_records:
+            self.raw_signal_view.set_records(self._session.records)
+            self.overview_view.set_records(self._session.records)
+        self._validate_current_parameters()
+        self._clear_result_presentation(self.tr("已导入参数配置。")) 
+        self._sync_workflow_state_after_invalidation()
+        self._append_log(self.tr("已导入参数配置：{path}").format(path=path))
+
+    def _export_analysis_config(self) -> bool:
+        selected_path, _ = QFileDialog.getSaveFileName(
+            self,
+            self.tr("保存分析参数配置"),
+            "pdv_config.toml",
+            self.tr("TOML 配置 (*.toml);;JSON 配置 (*.json)"),
+        )
+        if not selected_path:
+            return False
+        try:
+            self.export_parameter_config_to_path(Path(selected_path))
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                self.tr("配置保存失败"),
+                str(exc),
+            )
+            return False
+        return True
+
     def _choose_analysis_config(self) -> None:
         selected_path, _selected_filter = QFileDialog.getOpenFileName(
             self,
-            self.tr("选择 workflow TOML 配置"),
+            self.tr("导入分析参数配置"),
             str(self._repository_root / "configs"),
-            self.tr("TOML 配置 (*.toml);;所有文件 (*)"),
+            self.tr("配置文件 (*.toml *.json);;所有文件 (*)"),
         )
         if not selected_path:
             return
         try:
-            configuration = load_workflow_config(
-                Path(selected_path),
-                repository_root=self._repository_root,
-            )
-            self.set_analysis_configuration(configuration)
+            self.import_parameter_config_from_path(Path(selected_path))
         except Exception as exc:
             self._append_log(
                 self.tr("配置加载失败：{error_type}: {message}").format(
@@ -1955,7 +2265,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(
                 self,
                 self.tr("配置加载失败"),
-                self.tr("无法加载所选 workflow 配置。\n\n{message}").format(
+                self.tr("无法加载所选配置文件。\n\n{message}").format(
                     message=exc
                 ),
             )
@@ -2689,6 +2999,7 @@ class MainWindow(QMainWindow):
         )
         if self._session.analysis_range == previous_range:
             return
+        self.overview_view.set_analysis_range((start_time_s, end_time_s))
         self._workflow_state = WorkflowState.RANGE_DEFINED
         self._clear_result_presentation(
             self.tr("范围已更新，请重新计算。")
@@ -3250,6 +3561,12 @@ class MainWindow(QMainWindow):
             self._session.channel_analyses,
             guided,
         )
+        self.overview_view.set_result_sets(
+            self._session.channel_analyses,
+            guided,
+            relative_db_floor=configuration.relative_db_floor,
+            available_channel_names=tuple(self._session.records),
+        )
 
     def _guided_validation_error(self, channel_name: str | None = None) -> str | None:
         configuration = self._session.run_configuration
@@ -3538,6 +3855,7 @@ class MainWindow(QMainWindow):
         return started
 
     def _analysis_started(self, generation_id: int) -> None:
+        self.stale_result_banner.hide()
         if self._pending_candidate_detection:
             self.analysis_status_label.setText(self.tr("正在检测事件候选…"))
             message = self.tr("后台事件候选检测已开始（请求 {generation}）。")
@@ -3667,6 +3985,8 @@ class MainWindow(QMainWindow):
             },
         )
         self._sync_event_reference_panel()
+        self._had_computed_results_for_loaded_data = True
+        self.stale_result_banner.hide()
         self._workflow_state = WorkflowState.RESULT_READY
         self._apply_state()
         self.analysis_status_label.setText(self.tr("自动分析完成；结果为当前有效。"))
@@ -3695,6 +4015,12 @@ class MainWindow(QMainWindow):
             self._session.stft_results,
             relative_db_floor=configuration.relative_db_floor,
         )
+        self.overview_view.set_stft_results(
+            self._session.stft_results,
+            relative_db_floor=configuration.relative_db_floor,
+        )
+        self._had_computed_results_for_loaded_data = True
+        self.stale_result_banner.hide()
         self.spectrogram_view.set_corridors(self._session.ridge_constraints)
         self.stft_ready_label.setText(self.tr("当前 STFT 有效，可进入脊线提取。"))
         self.analysis_status_label.setText(self.tr("时频图计算完成。"))
@@ -3734,6 +4060,8 @@ class MainWindow(QMainWindow):
                 else self.tr("人工范围分析完成；当前已获得正式结果。")
             )
         )
+        self._had_computed_results_for_loaded_data = True
+        self.stale_result_banner.hide()
         self.guided_status_label.setText(self.tr("当前人工范围结果有效。"))
         self.formal_velocity_status_label.setText(self.tr("当前正式结果有效"))
         self.diagnostics_tabs.setCurrentWidget(self.quality_summary)
@@ -4126,6 +4454,7 @@ class MainWindow(QMainWindow):
                         "profile_name": configuration.parameters.provenance_name,
                         "include_acceleration": include_acceleration,
                         "acceleration_fit_window_s": fit_window,
+                        "preprocessing": preprocessing_metadata(configuration.preprocessing_config),
                     },
                     protected_output_directories=(self._repository_root / "data" / "raw",),
                     spectrogram_renderer=lambda plot_dst: render_bundle_spectrogram_ridge(
@@ -4183,10 +4512,14 @@ class MainWindow(QMainWindow):
         self.velocity_view.clear_results()
         self.acceleration_view.clear_results()
         self.comparison_view.clear_results()
+        self.overview_view.clear_stft_and_results()
         self.analysis_range_panel.clear_detected_candidates()
         self.quality_summary.clear_results(reason)
         self.action_export.setEnabled(False)
         self._refresh_export_controls()
+        if self._session.records and self._had_computed_results_for_loaded_data:
+            self.stale_result_banner.label.setText(reason)
+            self.stale_result_banner.show()
         self.analysis_status_label.setText(reason)
         self.formal_velocity_status_label.setText(self.tr("尚无正式结果"))
         self.stft_ready_label.setText(self.tr("尚未计算时频图。"))
@@ -4199,6 +4532,12 @@ class MainWindow(QMainWindow):
         self.velocity_view.clear_results()
         self.acceleration_view.clear_results()
         self.comparison_view.clear_results()
+        self.overview_view.clear_stft_and_results()
+        if self._session.stft_valid and self._session.run_configuration is not None:
+            self.overview_view.set_stft_results(
+                self._session.stft_results,
+                relative_db_floor=self._session.run_configuration.relative_db_floor,
+            )
         self.analysis_range_panel.clear_detected_candidates()
         self.quality_summary.clear_results(reason)
         self.analysis_status_label.setText(reason)
@@ -4301,6 +4640,11 @@ class MainWindow(QMainWindow):
         loaded = self._workflow_state is not WorkflowState.EMPTY
         busy = self._busy
         self.action_open_data.setEnabled(not busy)
+        self.action_batch_analysis.setEnabled(not busy)
+        self.action_import_analysis_config.setEnabled(not busy)
+        self.action_export_analysis_config.setEnabled(not busy)
+        self.import_config_button.setEnabled(not busy)
+        self.export_config_button.setEnabled(not busy and self._session.run_configuration is not None)
         self.open_button.setEnabled(not busy)
         self.open_button.setVisible(not loaded)
         self.empty_data_prompt.setVisible(not loaded)
@@ -4334,7 +4678,7 @@ class MainWindow(QMainWindow):
             else:
                 item.setFlags(flags & ~Qt.ItemFlag.ItemIsEnabled)
                 item.setToolTip(unavailable_tooltip)
-        tab_availability = (loaded, result_ready, result_ready, result_ready, result_ready)
+        tab_availability = (loaded, result_ready, result_ready, result_ready, result_ready, loaded)
         for tab_index, enabled in enumerate(tab_availability, start=1):
             self.science_tabs.setTabEnabled(tab_index, enabled)
             self.science_tabs.setTabToolTip(
@@ -4422,6 +4766,7 @@ class MainWindow(QMainWindow):
         self.restore_preset_button.setEnabled(
             has_configuration and not busy
         )
+        self._update_preprocess_field_states()
         self._set_parameter_editability(
             has_configuration and not busy
         )
@@ -4658,6 +5003,176 @@ class MainWindow(QMainWindow):
             ).format(version=__version__),
         )
 
+    def _normalize_preprocess_median(self) -> None:
+        val = self.preprocess_median_spin.value()
+        if val > 1 and val % 2 == 0:
+            self.preprocess_median_spin.setValue(min(51, val + 1))
+
+    def _update_preprocess_field_states(self, _index: int = 0) -> None:
+        has_cfg = self._session.run_configuration is not None
+        enabled = has_cfg and not self._busy
+        ftype = str(self.preprocess_filter_combo.currentData() or PreprocessFilterType.NONE.value)
+        self.preprocess_filter_combo.setEnabled(enabled)
+        self.preprocess_median_spin.setEnabled(enabled)
+        self.apply_preprocess_button.setEnabled(enabled)
+        self.reset_preprocess_button.setEnabled(
+            enabled and (
+                (self._session.run_configuration is not None and self._session.run_configuration.preprocessing_config.is_active)
+                or ftype != PreprocessFilterType.NONE.value
+                or self.preprocess_median_spin.value() > 1
+            )
+        )
+        uses_order = ftype in {
+            PreprocessFilterType.HIGHPASS.value,
+            PreprocessFilterType.LOWPASS.value,
+            PreprocessFilterType.BANDPASS.value,
+        }
+        uses_low = ftype in {
+            PreprocessFilterType.HIGHPASS.value,
+            PreprocessFilterType.BANDPASS.value,
+            PreprocessFilterType.REMOVE_SINUSOID.value,
+        }
+        uses_high = ftype in {
+            PreprocessFilterType.LOWPASS.value,
+            PreprocessFilterType.BANDPASS.value,
+            PreprocessFilterType.REMOVE_SINUSOID.value,
+        }
+        self.preprocess_order_spin.setEnabled(enabled and uses_order)
+        self.preprocess_low_freq_spin.setEnabled(enabled and uses_low)
+        self.preprocess_high_freq_spin.setEnabled(enabled and uses_high)
+
+    def _sync_preprocessing_controls(self) -> None:
+        cfg = (
+            self._session.run_configuration.preprocessing_config
+            if self._session.run_configuration is not None
+            else SignalPreprocessingConfig()
+        )
+        blockers = [
+            QSignalBlocker(self.preprocess_filter_combo),
+            QSignalBlocker(self.preprocess_order_spin),
+            QSignalBlocker(self.preprocess_low_freq_spin),
+            QSignalBlocker(self.preprocess_high_freq_spin),
+            QSignalBlocker(self.preprocess_median_spin),
+        ]
+        idx = self.preprocess_filter_combo.findData(cfg.filter_type.value)
+        if idx >= 0:
+            self.preprocess_filter_combo.setCurrentIndex(idx)
+        self.preprocess_order_spin.setValue(cfg.filter_order)
+        if cfg.low_cutoff_hz is not None:
+            self.preprocess_low_freq_spin.setValue(cfg.low_cutoff_hz * 1.0e-6)
+        if cfg.high_cutoff_hz is not None:
+            self.preprocess_high_freq_spin.setValue(cfg.high_cutoff_hz * 1.0e-6)
+        self.preprocess_median_spin.setValue(cfg.median_kernel_samples)
+        del blockers
+        if cfg.is_active:
+            self.preprocess_status_label.setText(
+                self.tr("当前已启用：{mode}（不修改原始文件）").format(mode=cfg.filter_type.value)
+            )
+        else:
+            self.preprocess_status_label.setText(self.tr("当前：未启用滤波（原始波形）"))
+        self._update_preprocess_field_states()
+
+    def _build_preprocessing_config_from_controls(self) -> SignalPreprocessingConfig:
+        self._normalize_preprocess_median()
+        ftype = PreprocessFilterType(
+            str(self.preprocess_filter_combo.currentData() or PreprocessFilterType.NONE.value)
+        )
+        low_hz: float | None = None
+        high_hz: float | None = None
+        if ftype in {
+            PreprocessFilterType.HIGHPASS,
+            PreprocessFilterType.BANDPASS,
+            PreprocessFilterType.REMOVE_SINUSOID,
+        }:
+            low_hz = self.preprocess_low_freq_spin.value() * 1.0e6
+        if ftype in {
+            PreprocessFilterType.LOWPASS,
+            PreprocessFilterType.BANDPASS,
+            PreprocessFilterType.REMOVE_SINUSOID,
+        }:
+            high_hz = self.preprocess_high_freq_spin.value() * 1.0e6
+        return SignalPreprocessingConfig(
+            filter_type=ftype,
+            filter_order=self.preprocess_order_spin.value(),
+            low_cutoff_hz=low_hz,
+            high_cutoff_hz=high_hz,
+            median_kernel_samples=self.preprocess_median_spin.value(),
+        )
+
+    def _commit_preprocessing_config(
+        self,
+        cfg: SignalPreprocessingConfig,
+        *,
+        reset_reason: str,
+        log_message: str,
+    ) -> bool:
+        if self._busy:
+            return False
+        previous_range = self._session.analysis_range
+        changed = self._session.set_preprocessing_config(cfg)
+        self._sync_preprocessing_controls()
+        if changed and self._session.records:
+            self.raw_signal_view.set_records(self._session.records)
+            r_start, r_end = self._session.data_bounds_s()
+            if previous_range is not None:
+                r_start = max(r_start, previous_range.start_time_s)
+                r_end = min(r_end, previous_range.end_time_s)
+                if r_start >= r_end:
+                    r_start, r_end = self._session.data_bounds_s()
+            self.raw_signal_view.set_analysis_region_s(r_start, r_end)
+            self.analysis_range_panel.confirm_range_s(r_start, r_end)
+            self.overview_view.set_records(self._session.records, (r_start, r_end))
+            self._clear_result_presentation(reset_reason)
+            self._sync_workflow_state_after_invalidation()
+        self._append_log(log_message)
+        return True
+
+    def _apply_preprocessing(self) -> bool:
+        if self._busy:
+            return False
+        try:
+            cfg = self._build_preprocessing_config_from_controls()
+        except (TypeError, ValueError) as exc:
+            QMessageBox.warning(self, self.tr("信号预处理"), str(exc))
+            return False
+        try:
+            return self._commit_preprocessing_config(
+                cfg,
+                reset_reason=self.tr("预处理滤波已更新；请重新计算时频图。"),
+                log_message=self.tr("信号预处理已应用：{mode}").format(mode=cfg.filter_type.value),
+            )
+        except (TypeError, ValueError) as exc:
+            QMessageBox.warning(self, self.tr("信号预处理"), str(exc))
+            return False
+
+    def _reset_preprocessing(self) -> bool:
+        return self._commit_preprocessing_config(
+            SignalPreprocessingConfig(),
+            reset_reason=self.tr("已恢复原始波形；请重新计算时频图。"),
+            log_message=self.tr("已恢复原始未滤波波形。"),
+        )
+
+    @Slot()
+    def _open_batch_dialog(self) -> None:
+        if self._batch_dialog is None:
+            dialog = BatchAnalysisDialog(
+                self.current_parameter_config_dict,
+                default_output_dir=self._export_output_directory,
+                parent=self,
+            )
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.finished.connect(self._batch_dialog_finished)
+            self._batch_dialog = dialog
+        else:
+            self._batch_dialog._refresh_current_summary()
+        self._batch_dialog.show()
+        self._batch_dialog.raise_()
+        self._batch_dialog.activateWindow()
+
+    @Slot()
+    def _batch_dialog_finished(self) -> None:
+        self._batch_dialog = None
+
     def _update_acceleration_export_window(self, value: float) -> None:
         self.export_acceleration_fit_check.setText(
             self.tr("附加局部拟合列 · {window:g} ns").format(window=value)
@@ -4676,6 +5191,8 @@ class MainWindow(QMainWindow):
             self._update_dialog.close()
         if self._feedback_dialog is not None:
             self._feedback_dialog.close()
+        if self._batch_dialog is not None:
+            self._batch_dialog.close()
         self._pending_drop = None
         self.acceleration_view.cancel_dechirp()
         if self._busy:

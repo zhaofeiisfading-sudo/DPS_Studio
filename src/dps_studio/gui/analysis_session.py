@@ -21,6 +21,10 @@ from dps_studio.core.event_candidates import EventCandidateConfig
 from dps_studio.core.export import ExportTimeOrigin
 from dps_studio.core.models import SignalRecord
 from dps_studio.core.physics import VelocityCorrectionConfig
+from dps_studio.core.preprocessing import (
+    SignalPreprocessingConfig,
+    preprocess_records,
+)
 from dps_studio.core.quality import SignalDetectionConfig
 from dps_studio.core.ridge import (
     AutomaticRidgeExtractionMode,
@@ -110,6 +114,9 @@ class AnalysisRunConfiguration:
     pre_event_display_velocity_m_s: float
     relative_db_floor: float
     source_path: Path
+    preprocessing_config: SignalPreprocessingConfig = field(
+        default_factory=SignalPreprocessingConfig
+    )
 
     @property
     def base_profile(self) -> AnalysisProfile:
@@ -173,6 +180,7 @@ class AnalysisSession:
     """Own the current source, configuration, results, and generation id."""
 
     source_path: Path | None = None
+    raw_records: Mapping[str, SignalRecord] = field(default_factory=_empty_records)
     records: Mapping[str, SignalRecord] = field(default_factory=_empty_records)
     analysis_range: AnalysisRange | None = None
     workflow_configuration: WorkflowConfiguration | None = None
@@ -223,7 +231,25 @@ class AnalysisSession:
         ):
             raise TypeError("records must contain named SignalRecord values.")
         self.source_path = Path(source_path)
-        self.records = MappingProxyType(dict(records))
+        self.raw_records = MappingProxyType(dict(records))
+        preproc_cfg = (
+            self.run_configuration.preprocessing_config
+            if self.run_configuration is not None
+            else SignalPreprocessingConfig()
+        )
+        if preproc_cfg.is_active:
+            try:
+                processed = preprocess_records(self.raw_records, preproc_cfg)
+            except (TypeError, ValueError):
+                processed = dict(self.raw_records)
+                if self.run_configuration is not None:
+                    self.run_configuration = replace(
+                        self.run_configuration,
+                        preprocessing_config=SignalPreprocessingConfig(),
+                    )
+        else:
+            processed = dict(self.raw_records)
+        self.records = MappingProxyType(processed)
         self.analysis_range = None
         self.ridge_search_region = None
         self.ridge_constraints = _empty_constraints()
@@ -309,8 +335,31 @@ class AnalysisSession:
             else EventTimeSource.UNSET
         )
         self.rejected_event_reference_time_s = None
+        if self.raw_records:
+            self.records = self.raw_records
         self._reset_event_reference_for_current_records()
         self._invalidate()
+
+    def set_preprocessing_config(
+        self,
+        config: SignalPreprocessingConfig,
+    ) -> bool:
+        """Apply or clear time-domain preprocessing without mutating raw_records."""
+        if not isinstance(config, SignalPreprocessingConfig):
+            raise TypeError("config must be a SignalPreprocessingConfig.")
+        if self.run_configuration is None:
+            return False
+        if config == self.run_configuration.preprocessing_config:
+            return False
+        if self.raw_records:
+            processed = preprocess_records(self.raw_records, config)
+            self.records = MappingProxyType(processed)
+        self.run_configuration = replace(
+            self.run_configuration,
+            preprocessing_config=config,
+        )
+        self._invalidate()
+        return True
 
     def set_profile(self, profile: AnalysisProfile) -> None:
         """Restore one immutable profile and clear all per-run overrides."""

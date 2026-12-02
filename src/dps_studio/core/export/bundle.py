@@ -28,7 +28,7 @@ from dps_studio.core.export.models import (
 from dps_studio.core.export.time_coordinates import event_relative_time_s
 from dps_studio.core.physics import velocity_correction_metadata
 from dps_studio.core.physics.dechirp import DechirpResult
-from dps_studio.core.quality import SignalState
+from dps_studio.core.quality import SignalState, estimate_dolan_velocity_uncertainty
 from dps_studio.core.workflow import PRE_EVENT_DISPLAY_ORIGIN
 from dps_studio.core.workflow.acceleration import acceleration_metadata, channel_acceleration
 from dps_studio.core.workflow.models import ChannelAnalysis
@@ -66,6 +66,7 @@ _DETAIL_CSV_FIELDS = (
     "continuous_angle_corrected_apparent_velocity_m_s",
     "continuous_corrected_velocity_m_s",
     "display_velocity_m_s",
+    "velocity_uncertainty_m_s",
     "ridge_quality_flag",
     "ridge_refinement_status",
     "ridge_selection_origin",
@@ -81,7 +82,7 @@ _DETAIL_CSV_FIELDS = (
 
 @dataclass(frozen=True, slots=True, eq=False)
 class DisplayVelocityCurveResult:
-    """Derived ready-to-plot velocity curve built strictly from measured frames."""
+    """Derived ready-to-plot velocity curve anchored on formal measured frames with working-ridge backfill."""
 
     values: NDArray[np.float64]
     measured_frames: int
@@ -93,6 +94,8 @@ class DisplayVelocityCurveResult:
     pre_event_enabled: bool
     pre_event_time_s: float | None
     pre_event_source: str
+    backfilled_frame_count: int = 0
+    backfilled_intervals: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +160,29 @@ def channel_token(channel_name: str) -> str:
     return normalized
 
 
+def _backfill_from_working_ridge(
+    work: NDArray[np.float64],
+    continuous: NDArray[np.float64],
+) -> tuple[tuple[tuple[int, int], ...], int, bool]:
+    """Fill remaining unfilled in-window frames from continuous Working Ridge."""
+    missing_mask = ~np.isfinite(work) & np.isfinite(continuous)
+    if not np.any(missing_mask):
+        return (), 0, False
+    backfill_runs = _contiguous_true_runs(missing_mask)
+    smoothing_applied = False
+    for b_start, b_end in backfill_runs:
+        work[b_start : b_end + 1] = continuous[b_start : b_end + 1]
+        if b_end - b_start + 1 >= 3:
+            smoothing_applied = True
+            for idx in range(b_start + 1, b_end):
+                work[idx] = (
+                    0.25 * float(continuous[idx - 1])
+                    + 0.5 * float(continuous[idx])
+                    + 0.25 * float(continuous[idx + 1])
+                )
+    return backfill_runs, int(np.count_nonzero(missing_mask)), smoothing_applied
+
+
 def build_display_velocity_curve(
     analysis: ChannelAnalysis,
     *,
@@ -165,7 +191,7 @@ def build_display_velocity_curve(
     max_bridge_gap_frames: int = DEFAULT_MAX_BRIDGE_GAP_FRAMES,
     event_reference_source: str | None = None,
 ) -> DisplayVelocityCurveResult:
-    """Build an Origin-ready derived curve from formal measured frames without fabrication."""
+    """Build an Origin-ready continuous display curve from measured frames + working-ridge backfill."""
     if not isinstance(pre_event_display_enabled, bool):
         raise TypeError("pre_event_display_enabled must be a boolean.")
     if not math.isfinite(pre_event_display_velocity_m_s):
@@ -176,6 +202,7 @@ def build_display_velocity_curve(
     time_s = np.asarray(analysis.stft_result.time_s, dtype=np.float64)
     states = analysis.signal_detection_result.signal_states
     corrected = np.asarray(analysis.corrected_velocity_m_s, dtype=np.float64)
+    continuous = np.asarray(analysis.continuous_corrected_velocity_m_s, dtype=np.float64)
     total_frames = int(time_s.size)
 
     gated = np.full(total_frames, np.nan, dtype=np.float64)
@@ -186,18 +213,50 @@ def build_display_velocity_curve(
 
     measured_indices = np.flatnonzero(np.isfinite(gated))
     measured_frames = int(measured_indices.size)
+    manual_ref = analysis.signal_detection_result.manual_event_reference_time_s
+    manual_valid = (
+        manual_ref is not None
+        and math.isfinite(manual_ref)
+        and float(time_s[0]) <= float(manual_ref) <= float(time_s[-1])
+    )
+    cand = analysis.stream_event_candidates.primary_candidate_time_s
+
     if measured_frames == 0:
+        work = np.full(total_frames, np.nan, dtype=np.float64)
+        resolved_t_event: float | None
+        pre_event_source: str
+        if pre_event_display_enabled:
+            if manual_valid:
+                assert manual_ref is not None
+                resolved_t_event = float(manual_ref)
+                pre_event_source = event_reference_source or "explicit_event_reference"
+                work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
+            elif cand is not None and math.isfinite(cand) and float(time_s[0]) < float(cand) <= float(time_s[-1]):
+                resolved_t_event = float(cand)
+                pre_event_source = "stream_event_candidate"
+                work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
+            else:
+                resolved_t_event = None
+                pre_event_source = "no_measured_frames_working_fallback"
+        else:
+            resolved_t_event = float(manual_ref) if manual_valid and manual_ref is not None else None
+            pre_event_source = "disabled"
+        backfilled_intervals, backfilled_frame_count, backfill_smoothed = _backfill_from_working_ridge(
+            work, continuous
+        )
         return DisplayVelocityCurveResult(
-            values=gated,
+            values=work,
             measured_frames=0,
             total_frames=total_frames,
             bridged_gap_count=0,
             bridged_frame_count=0,
             bridged_intervals=(),
-            smoothing_applied=False,
+            smoothing_applied=backfill_smoothed,
             pre_event_enabled=pre_event_display_enabled,
-            pre_event_time_s=None,
-            pre_event_source="no_measured_frames",
+            pre_event_time_s=resolved_t_event,
+            pre_event_source=pre_event_source,
+            backfilled_frame_count=backfilled_frame_count,
+            backfilled_intervals=backfilled_intervals,
         )
 
     runs = _contiguous_true_runs(np.isfinite(gated))
@@ -228,31 +287,26 @@ def build_display_velocity_curve(
             bridged_frame_count += gap_len
 
     first_measured_t = float(time_s[int(measured_indices[0])])
-    manual_ref = analysis.signal_detection_result.manual_event_reference_time_s
-    manual_valid = (
-        manual_ref is not None
-        and math.isfinite(manual_ref)
-        and float(time_s[0]) <= float(manual_ref) <= float(time_s[-1])
-    )
-    resolved_t_event: float | None
-    pre_event_source: str
     if pre_event_display_enabled:
         if manual_valid:
             assert manual_ref is not None
             resolved_t_event = float(manual_ref)
             pre_event_source = event_reference_source or "explicit_event_reference"
+        elif cand is not None and math.isfinite(cand) and float(time_s[0]) < float(cand) <= first_measured_t:
+            resolved_t_event = float(cand)
+            pre_event_source = "stream_event_candidate"
         else:
-            cand = analysis.stream_event_candidates.primary_candidate_time_s
-            if cand is not None and math.isfinite(cand) and float(time_s[0]) < float(cand) <= first_measured_t:
-                resolved_t_event = float(cand)
-                pre_event_source = "stream_event_candidate"
-            else:
-                resolved_t_event = first_measured_t
-                pre_event_source = "first_measured_frame"
+            resolved_t_event = first_measured_t
+            pre_event_source = "first_measured_frame"
         work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
     else:
         resolved_t_event = float(manual_ref) if manual_valid and manual_ref is not None else None
         pre_event_source = "disabled"
+
+    backfilled_intervals, backfilled_frame_count, backfill_smoothed = _backfill_from_working_ridge(
+        work, continuous
+    )
+    smoothing_applied = smoothing_applied or backfill_smoothed
 
     return DisplayVelocityCurveResult(
         values=work,
@@ -265,6 +319,8 @@ def build_display_velocity_curve(
         pre_event_enabled=pre_event_display_enabled,
         pre_event_time_s=resolved_t_event,
         pre_event_source=pre_event_source,
+        backfilled_frame_count=backfilled_frame_count,
+        backfilled_intervals=backfilled_intervals,
     )
 
 
@@ -694,6 +750,7 @@ def _write_bundle_detail_csv(
 ) -> None:
     detection = analysis.signal_detection_result
     relative = event_relative_time_s(detection.time_s, detection.manual_event_reference_time_s)
+    uncertainty = estimate_dolan_velocity_uncertainty(analysis).working_corrected_uncertainty_m_s
     try:
         with path.open("x", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=_DETAIL_CSV_FIELDS, lineterminator="\n")
@@ -722,6 +779,7 @@ def _write_bundle_detail_csv(
                             float(analysis.continuous_corrected_velocity_m_s[idx])
                         ),
                         "display_velocity_m_s": _csv_cell(float(analysis.plot_velocity_m_s[idx])),
+                        "velocity_uncertainty_m_s": _csv_cell(float(uncertainty[idx])),
                         "ridge_quality_flag": analysis.ridge_result.quality_flags[idx].value,
                         "ridge_refinement_status": detection.refinement_statuses[idx].value,
                         "ridge_selection_origin": analysis.automatic_ridge_selection_result.origins[idx],
@@ -768,6 +826,7 @@ def _build_quality_and_warnings(
             prefixed = f"{name}: {warning}"
             if prefixed not in warnings_list:
                 warnings_list.append(prefixed)
+        uncertainty = estimate_dolan_velocity_uncertainty(analysis)
         quality_map[name] = {
             "total_frames": total,
             "measured": measured,
@@ -779,6 +838,13 @@ def _build_quality_and_warnings(
             "primary_event_candidate_time_s": analysis.stream_event_candidates.primary_candidate_time_s,
             "median_peak_to_background_db": float(np.median(finite_db)) if finite_db.size else None,
             "max_peak_to_background_db": float(finite_db.max()) if finite_db.size else None,
+            "dolan_2010_uncertainty": {
+                "model": "Dolan (2010), Rev. Sci. Instrum. 81, 053905",
+                "window_scale_factor": uncertainty.window_scale_factor,
+                "effective_window_duration_s": uncertainty.effective_window_duration_s,
+                "median_measured_uncertainty_m_s": uncertainty.median_formal_uncertainty_m_s,
+                "p95_measured_uncertainty_m_s": uncertainty.p95_formal_uncertainty_m_s,
+            },
             "warnings": ch_warnings,
         }
     return quality_map, warnings_list
@@ -824,6 +890,10 @@ def _build_run_summary(
             "bridged_gap_count": curve.bridged_gap_count,
             "bridged_frame_count": curve.bridged_frame_count,
             "bridged_intervals": [[s, e] for s, e in curve.bridged_intervals],
+            "backfilled_gap_count": len(curve.backfilled_intervals),
+            "backfilled_frame_count": curve.backfilled_frame_count,
+            "backfilled_intervals": [[s, e] for s, e in curve.backfilled_intervals],
+            "gapless_working_backfill": True,
             "pre_event_enabled": curve.pre_event_enabled,
             "pre_event_time_s": curve.pre_event_time_s,
             "pre_event_source": curve.pre_event_source,

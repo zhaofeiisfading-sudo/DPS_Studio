@@ -646,3 +646,51 @@ def test_auto_band_retry_recovers_higher_beat_in_single_output(
     assert no_retry_summary["auto_band_retry"]["enabled"] is False
     assert no_retry_summary["quality"]["pdv_channel_1"]["measured_fraction"] < 0.05
 
+
+def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(tmp_path: Path) -> None:
+    sample_rate_hz = 20.0e9
+    time_s = np.arange(8192, dtype=np.float64) / sample_rate_hz
+    beat = np.where(time_s >= 150.0e-9, 1.0 * np.sin(2.0 * np.pi * 1.8e9 * time_s), 0.0)
+    low_bias = 0.8 + 0.5 * np.sin(2.0 * np.pi * 15.0e6 * time_s)
+
+    in_dir = tmp_path / "mixed_in"
+    in_dir.mkdir()
+    np.savetxt(in_dir / "shot_a.csv", np.column_stack((time_s, beat + low_bias)), delimiter=",")
+    np.savetxt(in_dir / "shot_b.dat", np.column_stack((time_s, beat + low_bias)), delimiter=" ")
+
+    cfg_path = tmp_path / "batch_cfg.json"
+    cfg_path.write_text(
+        json.dumps({
+            "auto_columns": True,
+            "time_unit": "s",
+            "voltage_units": "V",
+            "vacuum_wavelength_m": 1.55e-6,
+            "measurement_angle_deg": 0.0,
+            "window_material": "LiF",
+            "preprocess_filter": "highpass",
+            "preprocess_low_freq_hz": 100.0e6,
+        }),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "mixed_out"
+    assert main([
+        "batch", str(in_dir), "--config", str(cfg_path),
+        "--out", str(out_dir), "--pattern", "*.csv;*.dat",
+    ]) == 0
+
+    batch_summary = _read_json(out_dir / "batch_summary.json")
+    assert batch_summary["total"] == 2
+    assert batch_summary["succeeded"] == 2
+    assert batch_summary["failed"] == 0
+
+    for stem in ("shot_a", "shot_b"):
+        run_dir = out_dir / stem
+        display_rows = _read_csv_dict(run_dir / "velocity_display.csv")
+        assert display_rows
+        assert all(row["ch1_display_velocity_m_s"] != "" for row in display_rows)
+        summary = _read_json(run_dir / "run_summary.json")
+        assert summary["analysis_parameters"]["preprocessing"]["filter_type"] == "highpass"
+        assert summary["display_processing"]["pdv_channel_1"]["gapless_working_backfill"] is True
+
+

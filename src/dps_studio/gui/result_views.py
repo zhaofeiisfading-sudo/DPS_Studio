@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from dps_studio.core.export import ExportTimeOrigin
-from dps_studio.core.quality import SignalState
+from dps_studio.core.quality import SignalState, estimate_dolan_velocity_uncertainty
 from dps_studio.core.ridge import ManualFrequencyRegion, RidgeSearchConstraint
 from dps_studio.core.time_frequency import STFTResult
 from dps_studio.core.workflow import PRE_EVENT_DISPLAY_ORIGIN, ChannelAnalysis
@@ -1171,6 +1171,8 @@ class _KinematicView(_ChannelView):
         self.display_velocity_check = self.diagnostic_velocity_check
         self._export_preview_mode = False
         self._display_velocity_before_export_preview = False
+        self._uncertainty_band_before_export_preview = False
+        self._uncertainty_band_items: list[Any] = []
         self.controls_layout.addWidget(self.diagnostic_velocity_check)
         self.controls_layout.addStretch(1)
         self.controls_layout.addWidget(self.fit_analysis_range_button)
@@ -1257,6 +1259,11 @@ class _KinematicView(_ChannelView):
             self.diagnostic_velocity_check.setToolTip(
                 self.tr("复核页显示与两列简表相同的最终速度数组。")
             )
+            band_check = getattr(self, "uncertainty_band_check", None)
+            if band_check is not None:
+                self._uncertainty_band_before_export_preview = band_check.isChecked()
+                band_check.setChecked(False)
+                band_check.setEnabled(False)
             return
         self.diagnostic_velocity_check.setEnabled(True)
         self.diagnostic_velocity_check.setToolTip(
@@ -1265,6 +1272,10 @@ class _KinematicView(_ChannelView):
         self.diagnostic_velocity_check.setChecked(
             self._display_velocity_before_export_preview
         )
+        band_check = getattr(self, "uncertainty_band_check", None)
+        if band_check is not None:
+            band_check.setEnabled(True)
+            band_check.setChecked(self._uncertainty_band_before_export_preview)
 
     def set_analyses(
         self,
@@ -1586,10 +1597,62 @@ class _KinematicView(_ChannelView):
         self.display_curve = None
         self.display_connector = None
         self.event_reference_line = None
+        self._uncertainty_band_items = []
 
 
 class VelocityView(_KinematicView):
     """The velocity workspace and its diagnostic overlays."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.uncertainty_band_check = QCheckBox(self.tr("±1σ 不确定度"))
+        self.uncertainty_band_check.setProperty(
+            "fullCaption",
+            self.uncertainty_band_check.text(),
+        )
+        self.uncertainty_band_check.setAccessibleName(
+            self.uncertainty_band_check.text()
+        )
+        self.uncertainty_band_check.setIcon(vector_icon("diagnostics"))
+        self.uncertainty_band_check.setObjectName("velocityUncertaintyBandCheck")
+        self.uncertainty_band_check.setChecked(False)
+        self.uncertainty_band_check.setToolTip(
+            self.tr(
+                "叠加 Dolan (2010) 逐点 ±1σ 动态速度不确定度阴影带"
+                "（不修改正式结果）。"
+            )
+        )
+        self.uncertainty_band_check.toggled.connect(self._rerender)
+        insert_idx = self.controls_layout.indexOf(self.diagnostic_velocity_check) + 1
+        self.controls_layout.insertWidget(insert_idx, self.uncertainty_band_check)
+
+    def _plot_quantity(self, analysis: ChannelAnalysis, time_us: FloatArray) -> None:
+        self._uncertainty_band_items = []
+        super()._plot_quantity(analysis, time_us)
+        if self.display_curve is not None:
+            self.display_curve.setZValue(20)
+        if not self.uncertainty_band_check.isChecked():
+            return
+        uncertainty = (
+            estimate_dolan_velocity_uncertainty(analysis).working_corrected_uncertainty_m_s
+        )
+        velocity = np.asarray(analysis.plot_velocity_m_s, dtype=np.float64)
+        valid = np.isfinite(velocity) & np.isfinite(uncertainty)
+        if not np.any(valid):
+            return
+        edges = np.flatnonzero(np.diff(valid.astype(np.int8), prepend=0, append=0))
+        brush = pg.mkBrush(108, 92, 231, 45)
+        for start, stop in zip(edges[::2], edges[1::2], strict=True):
+            t_seg = time_us[start:stop]
+            upper = velocity[start:stop] + uncertainty[start:stop]
+            lower = velocity[start:stop] - uncertainty[start:stop]
+            upper_item = pg.PlotDataItem(t_seg, upper, pen=pg.mkPen(None))
+            lower_item = pg.PlotDataItem(t_seg, lower, pen=pg.mkPen(None))
+            band = pg.FillBetweenItem(lower_item, upper_item, brush=brush)
+            band.setZValue(5)
+            for item in (upper_item, lower_item, band):
+                self.plot_widget.addItem(item)
+                self._uncertainty_band_items.append(item)
 
 
 class ComparisonView(QWidget):
