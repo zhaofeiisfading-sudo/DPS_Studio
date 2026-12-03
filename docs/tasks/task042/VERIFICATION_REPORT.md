@@ -49,4 +49,50 @@ Executed with explicit Python 3.12 (`D:\miniconda3\envs\dps-studio\python.exe -B
 
 ## 4. Windows Re-Build, Frozen Smoke, Release Packaging & Hygiene Closeout
 
-*(Pending local commit and Windows installer rebuild; will be populated immediately after packaging & closeout checks.)*
+### 4.1 Local Git State & Rollback Anchor
+
+- **Branch / Code+Docs+Tests Commit**: `main` at `650f32f731cd4f936b4195bee72c82ce8effd902` (44 changed/new files committed locally prior to Windows packaging; **not pushed**).
+- **Rollback Anchor Intact**: annotated tag `v0.2.1` and branch `backup/v0.2.1` both remain pinned to `32b3414f610164eec5e6b9ecf301f94f01b9451c`; `release/PDV_Studio_v0.2.1_Windows.zip` (`75,001,441` bytes, SHA-256 `f750f9440a37762c1029549a5654eeb24d32c0fa32f2fd38a21224bc1034a9e7`) and `release/PDV_Studio_v0.2.1_Windows/PDV_Studio_v0.2.1/PDV-Studio-Setup-x64.exe` (`74,169,483` bytes, SHA-256 `3a8e9bcd70565c22b21c5969fa4e535e0a1d7b03fdcf8e2e385e24a88cfec079`) verified unchanged.
+
+### 4.2 Windows Frozen Build & Onedir Verification
+
+- **Command**: `build_windows_installer.py --output-root build\task042_windows_installer --release-root release\_staging_task042 --analysis-smoke-input data\raw\20260607.csv` (with `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`).
+- **Onedir Runtime Verification** (`build/task042_windows_installer/onedir_verification/report.json`):
+  - `exit_code: 0`, `startup.version: "0.2.2"`, `startup.gui_version: "0.2.2"`, `startup.analysis_smoke.status: "PASS"`.
+  - `packaged_files_unchanged_after_execution: true`.
+  - **5 / 5 GUI workflow scenarios `PASS`**: `zh_CN` (`1366x768 @ 1.0 DPR` x2, `1440x900 @ 1.5 DPR`) and `en` (`1366x768 @ 1.25 DPR`, `1024x640 @ 2.0 DPR`).
+  - **Frozen CLI parity**: `cli.version == "pdv 0.2.2"`, `continuous_csv_parity` verified for `pdv_channel_1` (`620` rows, SHA-256 `37904ab0c473b2c92b2ed410f1b74291674ae6aa9167fee4f0b0f29af3913a66`) and `pdv_channel_2` (`620` rows, SHA-256 `4fd3f4abd29937f2409c723f5a87261a0ec4a953685f2a006edc461e28375311`), outputting the 5-file bundle (`run_summary.json`, `spectrogram_ridge.png`, `velocity_display.csv`, `velocity_gated.csv`, `velocity_raw.csv`).
+  - All 6 `velocity_display.csv` exports under `onedir_verification/` contain `620` rows with `0` empty cells and `0` non-finite cells.
+- **Inno Setup Compiler** (`build/task042_windows_installer/iscc.log`):
+  - `Successful compile (62.922 sec)` -> `PDV-Studio-Setup-x64.exe` (`74,255,605` bytes; PE `FileVersion: 0.2.2.0`, `ProductVersion: 0.2.2`, `ProductName: PDV Studio`).
+  - As expected on this machine, `verify_installer()` halted cleanly at its HKCU collision safety guard (`RuntimeError: A current-user installation already owns HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D6E4A72-5C39-4E91-9B1A-4D2F7A8C0200}_is1`) so the user's live `D:\apps\PDV Studio` (`v0.2.1`) installation was left untouched.
+
+### 4.3 Frozen `.bat` Launcher Mixed-Format Batch Smoke Test
+
+- Executed frozen launcher `build/task042_windows_installer/dist/PDV_Studio_v0.2.2/launchers/一键分析_1550nm_LiF_0度.bat` against synthetic multi-format directory `artifacts/task042/bat_batch_smoke/input_mix` (`synth_a.csv`, `synth_b.dat`).
+- Exit code `0`; `batch_summary.json` reports `software_version: "0.2.2"`, `pattern: "*.csv;*.dat;*.txt"`, `total: 2`, `succeeded: 2`, `failed: 0`.
+- Both `synth_a/velocity_display.csv` and `synth_b/velocity_display.csv` passed inspection (`620` rows each, `empty=0`, `nonfinite=0`).
+
+### 4.4 Published `v0.2.2` Release Deliverables & Checksums
+
+- **Installer**: `release/PDV-Studio-Setup-x64.exe`
+  - Size: `74,255,605` bytes
+  - SHA-256: `242dc5148d0f7cac4bbb9e6a252b427e0c94ac9ee4f22b7d75b116b72680169d` (checksum file: `release/PDV-Studio-Setup-x64.exe.sha256`)
+  - Authenticode: `NotSigned`
+- **Release ZIP Archive**: `release/PDV_Studio_v0.2.2_Windows.zip`
+  - Size: `75,088,596` bytes
+  - SHA-256: `ede35e06d428e5e700659305dbe71b03127d8a045af075b2ad1fa55d7f46dcea`
+  - Integrity: `zipfile.testzip()` returned `None` (`PASS`), zero staging zips or setup installers remain under `build/task042_windows_installer/`.
+  - Verified archive members (5/5 size + SHA-256 exact match):
+    - `PDV_Studio_v0.2.2/PDV-Studio-Setup-x64.exe`: `74,255,605` bytes (`242dc5148d0f7cac4bbb9e6a252b427e0c94ac9ee4f22b7d75b116b72680169d`)
+    - `PDV_Studio_v0.2.2/说明书.pdf`: `1,606,625` bytes (`dcb52b4c8a822b9cc57b4a79207bdd87617770b61cff62a0fd8e103f5c2cdd4c`)
+    - `PDV_Studio_v0.2.2/README_for_agent.md`: `6,831` bytes (`9a1063ddd5cd7cf3e3fe706ef97180f8816d453191a0ab0cd456aa64a3207ca1`)
+    - `PDV_Studio_v0.2.2/一键分析_1550nm_LiF_0度.bat`: `4,111` bytes (`44b157b9abd2633bfeffecd4916bf866ad7168e59d02310b93bdd87a0b08aeae`)
+    - `PDV_Studio_v0.2.2/一键分析_1550nm_无窗口_0度.bat`: `4,118` bytes (`d74e8ba44a85d4135cfbd9c4ba26b386d70343db604f0b33b9c6ad25516a8d91`)
+
+### 4.5 Raw Data & Repository Hygiene Closeout
+
+- **Raw Data Integrity**: `27/27` files in `data/raw/` match `artifacts/task042/raw_hashes_before.json` byte-for-byte.
+- **Repository Hygiene** (`scripts/maintenance/check_repo_hygiene.py --json` -> `artifacts/task042/hygiene_after.json`):
+  - Exit code `0`: `unexpected_root: []`, `tracked_generated: []`, `large_tracked: []`, `duplicate_packages: []`, `raw_copies_in_artifacts: []`, `misplaced_packages` limited strictly to the 5 historical `task029`–`task031` build zips.
+
