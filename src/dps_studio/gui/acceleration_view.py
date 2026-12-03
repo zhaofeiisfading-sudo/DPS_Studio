@@ -228,13 +228,16 @@ class AccelerationView(_KinematicView):
         source = (window_configuration_name(config.lif_model)
                   if config.window_correction_enabled else self.tr("无窗口修正"))
         self.acceleration_notice.setText(self.tr(
-            "来源：最终速度（无符号） · {source} · 观测角 {angle:g}°"
-        ).format(source=source, angle=math.degrees(config.measurement_angle_rad))
-            + " · " + self.tr("{count}/{total} 点可计算").format(
-                count=int(np.isfinite(derivative.acceleration_m_s2).sum()), total=time_us.size,
-            ))
+            "{source} · {angle:g}° · {count}/{total} 点"
+        ).format(
+            source=source,
+            angle=math.degrees(config.measurement_angle_rad),
+            count=int(np.isfinite(derivative.acceleration_m_s2).sum()),
+            total=time_us.size,
+        ))
         self.acceleration_notice.setToolTip(self.tr(
-            "仅区间外、插值与无频点帧留空，包含起跳前数据；有限差分值不代表质量通过。"
+            "来源：最终速度（无符号）；仅区间外、插值与无频点帧留空，包含起跳前数据；"
+            "有限差分值不代表质量通过。"
         ))
 
     def _draw(

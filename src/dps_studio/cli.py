@@ -166,7 +166,7 @@ def _parser() -> argparse.ArgumentParser:
         "--preprocess-filter",
         choices=tuple(item.value for item in PreprocessFilterType),
         default=None,
-        help="Optional whole-waveform filter (default: none). The STFT always demeans each window.",
+        help="Optional whole-waveform filter (default: none).",
     )
     preproc.add_argument("--preprocess-order", type=int, default=None, help="Butterworth filter order (1..12).")
     preproc.add_argument("--preprocess-low-freq-hz", type=float, default=None, help="High-pass / band-pass lower cutoff in Hz.")
@@ -182,6 +182,19 @@ def _parser() -> argparse.ArgumentParser:
         default="*.csv",
         help="File glob or semicolon/comma-separated globs (e.g. '*.csv;*.dat'; default: *.csv).",
     )
+    for command, preprocessing in ((analyze, preproc), (batch, batch)):
+        command.add_argument(
+            "--stft-detrend",
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help="Subtract each STFT frame's mean before windowing (default: off).",
+        )
+        preprocessing.add_argument(
+            "--preprocess-demean",
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help="Subtract the whole waveform's mean before filtering (default: off).",
+        )
     return parser
 
 
@@ -204,7 +217,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     config.pop("measurement_angle_rad", None)
                 _analyze(args.input_file, args.out, config, emit_stdout=True)
             case "batch":
-                return _batch(args.input_dir, args.out, read_config(args.config), args.pattern)
+                config = read_config(args.config)
+                for key in ("stft_detrend", "preprocess_demean"):
+                    value = getattr(args, key)
+                    if value is not None:
+                        config[key] = value
+                return _batch(args.input_dir, args.out, config, args.pattern)
     except (*_COMMAND_ERRORS, RuntimeStorageError) as exc:
         print(f"pdv {args.command}: {exc}", file=sys.stderr)
         return 2
@@ -622,6 +640,7 @@ def _analyze(
 
     experiment = read_experiment(resolved_config)
     preproc_cfg = preprocessing_config(resolved_config)
+    stft_detrend = optional_bool(resolved_config, "stft_detrend") is True
     output_resolved = _writable_path(output).resolve()
     source_hash = _sha256(source_resolved)
     defaults = application_resource_path("configs", "pdv_studio_defaults.toml")
@@ -721,6 +740,7 @@ def _analyze(
         overlap_samples=parameters.overlap_samples,
         nfft=parameters.nfft,
         window_name=parameters.window_name,
+        detrend=stft_detrend,
     )
     region = _search_region(stfts, parameters, start, end)
     baseline_analyses = _evaluate_band(
@@ -796,6 +816,7 @@ def _analyze(
                     "profile": profile_id,
                     "profile_name": parameters.provenance_name,
                     "hop_samples": parameters.window_length_samples - parameters.overlap_samples,
+                    "stft_detrend": stft_detrend,
                     "analysis_start_time_s": start,
                     "analysis_end_time_s": end,
                     "ridge_search_region": asdict(region),
@@ -812,6 +833,7 @@ def _analyze(
                     "include_acceleration": include_acceleration,
                     "acceleration_fit_window_s": fit_window,
                     "full_diagnostics": include_full_diagnostics,
+                    "preprocess_demean": preproc_cfg.demean,
                     "preprocessing": preprocessing_metadata(preproc_cfg),
                 },
                 auto_band_retry=retry_report,

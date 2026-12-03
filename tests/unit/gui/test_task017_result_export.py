@@ -156,7 +156,7 @@ def test_export_controls_are_translated_in_english(qapp: QApplication) -> None:
     manager.install("en")
     window = MainWindow(translation_manager=manager)
     try:
-        assert window.export_directory_button.text() == "Choose Export Directory…"
+        assert window.export_directory_button.text() == "Choose Folder"
         # "&&" is a literal ampersand in QAction text; a bare "&" would be read as a
         # mnemonic and render "Review  Export" in the File menu and toolbar.
         assert window.action_export.text() == "Review && Export"
@@ -167,7 +167,7 @@ def test_export_controls_are_translated_in_english(qapp: QApplication) -> None:
             "velocity_display.csv, run_summary.json, and spectrogram_ridge.png."
         )
         assert window.export_include_pre_event_check.text() == (
-            "Include pre-event display plateau"
+            "Include pre-event plateau"
         )
     finally:
         window.close()

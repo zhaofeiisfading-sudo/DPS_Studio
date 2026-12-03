@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from dps_studio.core import (
     BALANCED_PROFILE,
@@ -33,18 +34,20 @@ def _records(source_path: Path) -> dict[str, SignalRecord]:
     }
 
 
+@pytest.mark.parametrize("detrend", [False, True])
 def test_cached_stft_automatic_is_exactly_the_one_click_workflow(
-    tmp_path: Path,
+    tmp_path: Path, detrend: bool,
 ) -> None:
     records = _records(tmp_path / "source.csv")
     one_click = analyze_profile(
         records,
         profile=BALANCED_PROFILE,
+        detrend=detrend,
         analysis_start_time_s=15.0e-9,
         analysis_end_time_s=85.0e-9,
         vacuum_wavelength_m=1550.0e-9,
     )
-    stft_results = compute_profile_stfts(records, profile=BALANCED_PROFILE)
+    stft_results = compute_profile_stfts(records, profile=BALANCED_PROFILE, detrend=detrend)
     staged = analyze_stft_results(
         stft_results,
         minimum_frequency_hz=BALANCED_PROFILE.minimum_frequency_hz,
@@ -56,6 +59,8 @@ def test_cached_stft_automatic_is_exactly_the_one_click_workflow(
     )
 
     for channel_name in records:
+        assert one_click[channel_name].stft_result.detrend_applied is detrend
+        assert stft_results[channel_name].detrend_applied is detrend
         assert staged[channel_name].stft_result is stft_results[channel_name]
         for left, right in (
             (staged[channel_name].stft_result.spectrum, one_click[channel_name].stft_result.spectrum),

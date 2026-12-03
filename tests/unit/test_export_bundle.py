@@ -318,6 +318,47 @@ def test_internal_gap_keeps_coherent_ridge_and_suppresses_boundary_and_spike() -
     assert np.all((curve.values[30:42] > 600.0) & (curve.values[30:42] < 800.0))
 
 
+@pytest.mark.parametrize("beat_hz", [235e6, 1.2e9])
+def test_plain_stft_display_rejects_dc_sidelobes_and_keeps_real_beats(
+    tmp_path: Path, beat_hz: float,
+) -> None:
+    time_s = np.arange(30_000) / 40e9
+    pulse = (time_s >= 200e-9) & (time_s <= 500e-9)
+    voltage = 0.2 + pulse * 0.02 * np.sin(2.0 * np.pi * beat_hz * time_s)
+    name = "pdv_channel_1"
+    analyses = analyze_configuration(
+        {name: SignalRecord(time_s, voltage)},
+        window_length_samples=768, overlap_samples=640, nfft=4096, window_name="hann",
+        minimum_frequency_hz=200e6, maximum_frequency_hz=6e9, vacuum_wavelength_m=1.55e-6,
+    )
+    analysis = analyses[name]
+    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC, analyses))
+    curve = report.display_curves[name]
+    frames = analysis.stft_result.time_s
+    assert analysis.stream_event_candidates.primary_candidate_time_s == frames[0]
+    assert curve.pre_event_source == "dominant_measured_cluster"
+    assert curve.pre_event_time_s == pytest.approx(200e-9, abs=9e-9)
+    assert curve.dc_leakage_intervals[0][0] == 0
+    assert curve.dc_leakage_intervals[-1][1] == frames.size - 1
+    np.testing.assert_array_equal(curve.values[frames < 190e-9], 0.0)
+    middle = int(np.searchsorted(frames, 350e-9))
+    assert curve.values[middle] == pytest.approx(analysis.corrected_velocity_m_s[middle], rel=0.03)
+    assert curve.held_intervals[-1][1] == frames.size - 1
+    assert np.ptp(curve.values[frames > 520e-9]) == 0.0
+    assert curve.values[-1] != pytest.approx(analysis.corrected_velocity_m_s[-1], abs=2.0)
+    for kind, path, expected in (
+        ("raw", report.velocity_raw_csv_path, analysis.continuous_corrected_velocity_m_s),
+        ("gated", report.velocity_gated_csv_path, analysis.corrected_velocity_m_s),
+    ):
+        with path.open(newline="", encoding="utf-8") as handle:
+            cells = [row[f"ch1_{kind}_velocity_m_s"] for row in csv.DictReader(handle)]
+        np.testing.assert_array_equal([float(cell) if cell else np.nan for cell in cells], expected)
+    summary = json.loads(report.run_summary_json_path.read_text(encoding="utf-8"))
+    assert summary["display_processing"][name]["dc_leakage_intervals"] == [
+        list(interval) for interval in curve.dc_leakage_intervals
+    ]
+
+
 @pytest.mark.parametrize(("filename", "has_early_blip", "has_tail"), [
     ("20260607.csv", True, False),
     ("20201210m.dat", False, True),
@@ -334,6 +375,7 @@ def test_real_display_bundle_preserves_gated_and_raw(
     analyses = analyze_profile(
         loaded.records,
         profile=base.analysis.default_profile,
+        detrend=True,
         vacuum_wavelength_m=base.analysis.vacuum_wavelength_m,
         detection_config=base.quality.signal_detection,
         event_candidate_config=base.event_candidate,

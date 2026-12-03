@@ -78,7 +78,7 @@ def test_acceleration_tracks_channel_corrections_rename_export_and_clear(
         session = window.analysis_session
         before = session.channel_analyses["pdv_channel_1"]
         _assert_curve(view, before)
-        assert "无符号" in view.acceleration_notice.text()
+        assert "无符号" in view.acceleration_notice.toolTip()
         window.lif_b1_spin.setValue(.8)
         after = session.channel_analyses["pdv_channel_1"]
         assert after.stft_result is before.stft_result

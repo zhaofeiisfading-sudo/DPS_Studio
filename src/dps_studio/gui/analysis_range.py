@@ -66,8 +66,11 @@ class AnalysisRangePanel(QWidget):
                 "事件参考完全可选。"
             )
         )
+        # The 9-decimal full-record line is kept for tooltips/compatibility
+        # but its form row stays hidden in the compact sidebar.
         range_form.addRow(self.tr("完整时间范围"), self.full_range_label)
-        range_form.addRow(self.tr("分析起点"), self.start_spin)
+        range_form.setRowVisible(0, False)
+        range_form.addRow(self.tr("起点"), self.start_spin)
         end_editor = QWidget()
         self.end_editor = end_editor
         end_layout = QHBoxLayout(end_editor)
@@ -75,7 +78,6 @@ class AnalysisRangePanel(QWidget):
         end_layout.setSpacing(5)
         end_layout.addWidget(self.end_spin, 1)
         self.full_range_button = QPushButton(self.tr("重置"))
-        self.full_range_button.setProperty("variant", "ghost")
         self.full_range_button.setObjectName("resetFullAnalysisRangeButton")
         self.full_range_button.setToolTip(self.tr("重置为完整数据范围"))
         self.full_range_button.setSizePolicy(
@@ -83,7 +85,7 @@ class AnalysisRangePanel(QWidget):
             QSizePolicy.Policy.Fixed,
         )
         end_layout.addWidget(self.full_range_button)
-        range_form.addRow(self.tr("分析终点"), end_editor)
+        range_form.addRow(self.tr("终点"), end_editor)
         layout.addWidget(self.range_controls)
         source_widget = QWidget()
         # Stack complete labels in the narrow parameter sidebar, including
@@ -222,6 +224,10 @@ class AnalysisRangePanel(QWidget):
         del reference_blocker
         self.set_draft_range_s(start_time_s, end_time_s, emit=False)
         self.full_range_label.setText(f"{start_us:.9f} – {end_us:.9f} μs")
+        self.full_range_button.setToolTip(
+            self.tr("重置为完整数据范围")
+            + f" · {start_us:.3f} – {end_us:.3f} μs"
+        )
         self.status_label.setText(
             self.tr("拖动范围边界并释放，或直接编辑数值，即可写入分析范围。")
         )

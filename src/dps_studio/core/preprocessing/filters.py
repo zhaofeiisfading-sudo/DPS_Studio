@@ -37,10 +37,13 @@ class SignalPreprocessingConfig:
     low_cutoff_hz: float | None = None
     high_cutoff_hz: float | None = None
     median_kernel_samples: int = 1
+    demean: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.filter_type, PreprocessFilterType):
             raise TypeError("filter_type must be a PreprocessFilterType value.")
+        if not isinstance(self.demean, bool):
+            raise TypeError("demean must be a bool.")
         order = _require_int(self.filter_order, field_name="filter_order")
         if not (1 <= order <= 12):
             raise ValueError("filter_order must be between 1 and 12.")
@@ -81,10 +84,15 @@ class SignalPreprocessingConfig:
             )
 
     @property
+    def demean_applied(self) -> bool:
+        """Resolve independent demeaning and the legacy filter selection."""
+        return self.demean or self.filter_type is PreprocessFilterType.DEMEAN
+
+    @property
     def is_active(self) -> bool:
         """Return whether any modification would be applied to raw waveforms."""
         return (
-            self.filter_type is not PreprocessFilterType.NONE
+            self.demean or self.filter_type is not PreprocessFilterType.NONE
             or self.median_kernel_samples > 1
         )
 
@@ -100,6 +108,8 @@ def preprocessing_metadata(config: SignalPreprocessingConfig) -> dict[str, objec
         "low_cutoff_hz": config.low_cutoff_hz,
         "high_cutoff_hz": config.high_cutoff_hz,
         "median_kernel_samples": config.median_kernel_samples,
+        "demean": config.demean,
+        "demean_applied": config.demean_applied,
     }
 
 
@@ -116,6 +126,8 @@ def preprocess_signal_record(
         return record
 
     voltage = np.array(record.voltage_v, dtype=np.float64, copy=True)
+    if config.demean_applied:
+        voltage -= float(np.mean(voltage))
     if config.median_kernel_samples > 1:
         if voltage.size < config.median_kernel_samples:
             raise ValueError(
@@ -127,9 +139,7 @@ def preprocess_signal_record(
             dtype=np.float64,
         )
 
-    if config.filter_type is PreprocessFilterType.DEMEAN:
-        voltage = voltage - float(np.mean(voltage))
-    elif config.filter_type in {
+    if config.filter_type in {
         PreprocessFilterType.HIGHPASS,
         PreprocessFilterType.LOWPASS,
         PreprocessFilterType.BANDPASS,

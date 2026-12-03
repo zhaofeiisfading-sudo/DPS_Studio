@@ -117,6 +117,7 @@ class AnalysisRunConfiguration:
     preprocessing_config: SignalPreprocessingConfig = field(
         default_factory=SignalPreprocessingConfig
     )
+    stft_detrend: bool = False
 
     @property
     def base_profile(self) -> AnalysisProfile:
@@ -357,6 +358,20 @@ class AnalysisSession:
         self.run_configuration = replace(
             self.run_configuration,
             preprocessing_config=config,
+        )
+        self._invalidate()
+        return True
+
+    def set_stft_detrend(self, value: bool) -> bool:
+        """Select plain (False) or per-window demeaned (True) STFT frames."""
+        if self.run_configuration is None:
+            return False
+        selected = bool(value)
+        if selected == self.run_configuration.stft_detrend:
+            return False
+        self.run_configuration = replace(
+            self.run_configuration,
+            stft_detrend=selected,
         )
         self._invalidate()
         return True

@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.signal import get_window  # type: ignore[import-untyped]
 
 from dps_studio import __version__
 from dps_studio.core.export.models import (
@@ -104,6 +105,7 @@ class DisplayVelocityCurveResult:
     suppressed_working_intervals: tuple[tuple[int, int], ...] = ()
     pre_event_intervals: tuple[tuple[int, int], ...] = ()
     pre_event_measured_frames: int = 0
+    dc_leakage_intervals: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +229,34 @@ def _gap_working_support(
     return np.concatenate([gap[start : end + 1] for start, end in runs])
 
 
+def _display_dc_leakage(
+    analysis: ChannelAnalysis, in_window: NDArray[np.bool_],
+) -> NDArray[np.bool_]:
+    """Identify sustained ridge peaks explained by the windowed DC spectrum."""
+    stft = analysis.stft_result
+    leakage = np.zeros(stft.time_s.size, dtype=np.bool_)
+    if stft.detrend_applied:
+        return leakage
+
+    bins = analysis.signal_detection_result.peak_bin_index
+    frames = np.flatnonzero(in_window & (bins >= 0) & (bins < stft.frequency_hz.size))
+    window = get_window(stft.window_name, stft.window_length_samples)
+    response = np.fft.rfft(window, n=stft.nfft) / window.sum()
+    neighbors = np.clip(bins[frames, None] + np.arange(-1, 2), 0, response.size - 1)
+    observed = stft.spectrum[neighbors, frames[:, None]]
+    predicted = stft.spectrum[0, frames, None] * response[neighbors]
+    # A constant input scaled by the frame's DC coefficient predicts the
+    # magnitude and phase of each sidelobe. Compare power over three bins.
+    predicted_power = np.sum(np.abs(predicted) ** 2, axis=1)
+    residual_power = np.sum(np.abs(observed - predicted) ** 2, axis=1)
+    matching = leakage.copy()
+    matching[frames] = (predicted_power > 0.0) & (residual_power <= predicted_power)
+    for start, end in _contiguous_true_runs(matching):
+        if end - start + 1 >= _DISPLAY_MINIMUM_WORKING_RUN_FRAMES:
+            leakage[start : end + 1] = True
+    return leakage
+
+
 def build_display_velocity_curve(
     analysis: ChannelAnalysis,
     *,
@@ -253,6 +283,8 @@ def build_display_velocity_curve(
     measured = np.array([state is SignalState.MEASURED for state in states]) & np.isfinite(corrected)
     in_window = np.array([state is not SignalState.OUTSIDE_ANALYSIS_WINDOW for state in states])
     measured_frames = int(np.count_nonzero(measured))
+    dc_leakage = _display_dc_leakage(analysis, in_window)
+    display_measured = measured & ~dc_leakage
 
     manual_ref = detection.manual_event_reference_time_s
     manual_valid = (
@@ -264,11 +296,11 @@ def build_display_velocity_curve(
     if pre_event_display_enabled:
         if manual_valid:
             pre_event_source = event_reference_source or "explicit_event_reference"
-        elif cand is not None and time_s[0] <= cand <= time_s[-1]:
+        elif cand is not None and time_s[0] <= cand <= time_s[-1] and not dc_leakage[np.searchsorted(time_s, cand)]:
             resolved_t_event = float(cand)
             pre_event_source = "stream_event_candidate"
-        elif measured_frames:
-            resolved_t_event = float(time_s[_dominant_measured_start(measured, max_bridge_gap_frames)])
+        elif np.any(display_measured):
+            resolved_t_event = float(time_s[_dominant_measured_start(display_measured, max_bridge_gap_frames)])
             pre_event_source = "dominant_measured_cluster"
         else:
             pre_event_source = "no_measured_frames_working_fallback"
@@ -277,7 +309,7 @@ def build_display_velocity_curve(
     if pre_event_display_enabled and resolved_t_event is not None:
         pre_event = time_s < resolved_t_event
     active = in_window & ~pre_event
-    display_measured = measured & active
+    display_measured &= active
     work = np.where(display_measured, corrected, np.nan)
     work[pre_event] = pre_event_display_velocity_m_s
 
@@ -299,6 +331,7 @@ def build_display_velocity_curve(
     if first_bin < last_bin:
         eligible = (
             np.isfinite(continuous)
+            & ~dc_leakage
             & (working_frequency > frequency[first_bin])
             & (working_frequency < frequency[last_bin])
             & np.array([state is not SignalState.PEAK_AT_BAND_BOUNDARY for state in states])
@@ -348,6 +381,7 @@ def build_display_velocity_curve(
         ),
         pre_event_intervals=_contiguous_true_runs(pre_event),
         pre_event_measured_frames=int(np.count_nonzero(measured & pre_event)),
+        dc_leakage_intervals=_contiguous_true_runs(dc_leakage),
     )
 
 
@@ -925,6 +959,7 @@ def _build_run_summary(
             "no_support_intervals": [[s, e] for s, e in curve.no_support_intervals],
             "no_support_display_velocity_m_s": options.pre_event_display_velocity_m_s,
             "suppressed_working_intervals": [[s, e] for s, e in curve.suppressed_working_intervals],
+            "dc_leakage_intervals": [[s, e] for s, e in curve.dc_leakage_intervals],
             "gapless_working_backfill": True,
             "minimum_coherent_working_run_frames": _DISPLAY_MINIMUM_WORKING_RUN_FRAMES,
             "working_frequency_step_limit_hz": (

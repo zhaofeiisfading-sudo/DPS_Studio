@@ -255,6 +255,12 @@ class BatchAnalysisDialog(QDialog):
         mat = str(cfg.get("window_material", "LiF"))
         prof = str(cfg.get("profile", "balanced"))
         pre = str(cfg.get("preprocess_filter", "none"))
+        if cfg.get("preprocess_demean") is True:
+            pre = f"{pre} + {self.tr('去直流')}"
+        stft_mode = (
+            self.tr("STFT 去均值") if cfg.get("stft_detrend") is True else self.tr("普通 STFT")
+        )
+        pre = f"{pre} · {stft_mode}"
         self.current_summary_label.setText(
             self.tr(
                 "当前参数：{wl:.6g} nm · 窗口 {mat} · 角度 {ang:.6g}° · 配置 {prof} · 预处理 {pre}"

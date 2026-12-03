@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.signal import medfilt
 
 from dps_studio.core.models import SignalRecord
 from dps_studio.core.preprocessing import (
@@ -47,10 +48,36 @@ def test_demean_and_median_spike_removal() -> None:
         ),
     )
     assert filtered is not record
-    assert float(np.mean(filtered.voltage_v)) == pytest.approx(0.0, abs=1e-12)
+    np.testing.assert_array_equal(filtered.voltage_v, medfilt(spiked - np.mean(spiked), 3))
     assert float(filtered.voltage_v[500]) < 2.0
     meta = filtered.metadata["preprocessing"]
     assert isinstance(meta, dict) and meta["active"] is True
+    assert meta["demean"] is False and meta["demean_applied"] is True
+
+
+@pytest.mark.parametrize(("filter_type", "cutoffs"), [
+    (PreprocessFilterType.NONE, {}),
+    (PreprocessFilterType.HIGHPASS, {"low_cutoff_hz": 200e6}),
+    (PreprocessFilterType.LOWPASS, {"high_cutoff_hz": 4e9}),
+    (PreprocessFilterType.BANDPASS, {"low_cutoff_hz": 200e6, "high_cutoff_hz": 4e9}),
+    (PreprocessFilterType.REMOVE_SINUSOID, {}),
+])
+def test_demean_precedes_median_and_combines_with_each_filter(filter_type, cutoffs) -> None:
+    record = _synthetic_record()
+    original = record.voltage_v.copy()
+    demeaned = SignalRecord(record.time_s, original - np.mean(original))
+    filter_options = {"filter_type": filter_type, **cutoffs}
+    if filter_type is not PreprocessFilterType.NONE:
+        filter_options["median_kernel_samples"] = 3
+    config = SignalPreprocessingConfig(demean=True, **filter_options)
+    filtered = preprocess_signal_record(record, config)
+    expected = preprocess_signal_record(demeaned, SignalPreprocessingConfig(**filter_options))
+    np.testing.assert_array_equal(filtered.voltage_v, expected.voltage_v)
+    np.testing.assert_array_equal(record.voltage_v, original)
+    assert config.is_active
+    assert filtered.metadata["preprocessing"] == preprocessing_metadata(config)
+    assert preprocessing_metadata(config)["demean"] is True
+    assert preprocessing_metadata(config)["demean_applied"] is True
 
 
 def test_butterworth_highpass_lowpass_bandpass_zero_phase() -> None:
@@ -116,6 +143,8 @@ def test_preprocessing_config_validation_and_nyquist_guard() -> None:
         SignalPreprocessingConfig(PreprocessFilterType.BANDPASS, low_cutoff_hz=5e8, high_cutoff_hz=1e8)
     with pytest.raises(ValueError):
         SignalPreprocessingConfig(median_kernel_samples=4)
+    with pytest.raises(TypeError, match="demean must be a bool"):
+        SignalPreprocessingConfig(demean=1)
 
     record = _synthetic_record(fs=10.0e9, n=2048)  # Nyquist = 5 GHz
     with pytest.raises(ValueError, match="Nyquist"):
@@ -125,3 +154,4 @@ def test_preprocessing_config_validation_and_nyquist_guard() -> None:
         )
     meta = preprocessing_metadata(SignalPreprocessingConfig())
     assert meta["active"] is False
+    assert meta["demean"] is False and meta["demean_applied"] is False

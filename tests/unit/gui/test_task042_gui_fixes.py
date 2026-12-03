@@ -506,7 +506,7 @@ def test_checkboxes_have_single_indicator_and_plots_drop_debug_text(
         window.science_tabs.setCurrentWidget(window.ridge_view)
         qapp.processEvents()
         summary = window.ridge_view.quality_label.text()
-        assert summary.startswith("正式可信帧 ") and "%" in summary
+        assert summary.startswith("可信 ") and "%" in summary
         assert "OUTSIDE_ANALYSIS_WINDOW=" not in summary and "MEASURED=" not in summary
         assert "MEASURED=" in window.ridge_view.quality_label.toolTip()
     finally:
@@ -520,8 +520,10 @@ def test_preprocessing_wording_and_english_strings_are_finished(qapp: QApplicati
     try:
         combo = window.preprocess_filter_combo
         none_index = combo.findData(PreprocessFilterType.NONE.value)
-        assert combo.itemText(none_index) == "无附加滤波（STFT 默认逐窗去均值）"
-        assert "逐窗去均值" in window.preprocess_status_label.text()
+        assert combo.itemText(none_index) == "无"
+        assert combo.findData(PreprocessFilterType.DEMEAN.value) < 0
+        assert window.preprocess_status_label.isHidden()
+        assert window.stft_detrend_check.text() == "STFT 去均值"
     finally:
         window.close()
         qapp.processEvents()
@@ -529,9 +531,9 @@ def test_preprocessing_wording_and_english_strings_are_finished(qapp: QApplicati
     english = MainWindow(translation_manager=manager)
     try:
         combo = english.preprocess_filter_combo
-        assert combo.itemText(combo.findData(PreprocessFilterType.NONE.value)) == (
-            "No extra filter (STFT demeans each window)"
-        )
+        assert combo.itemText(combo.findData(PreprocessFilterType.NONE.value)) == "None"
+        assert english.preprocess_demean_check.text() == "Remove DC mean"
+        assert english.stft_detrend_check.text() == "STFT demean"
         assert english.redraw_upper_boundary_button.text() == "Redraw"
         assert english.edit_upper_boundary_button.text() == "Edit Upper Boundary"
         ridge = RidgeView()

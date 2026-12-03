@@ -23,8 +23,10 @@ voltage_units = "V"
 vacuum_wavelength_m = 1.55e-6
 measurement_angle_deg = 0.0
 window_material = "LiF"
-# Optional preprocessing (default: "none")
-preprocess_filter = "none" # "demean" | "highpass" | "lowpass" | "bandpass" | "remove_sinusoid"
+# Optional STFT demeaning & preprocessing (defaults: false / "none")
+stft_detrend = false
+preprocess_demean = false
+preprocess_filter = "none" # "highpass" | "lowpass" | "bandpass" | "remove_sinusoid" ("demean" also accepted)
 ```
 
 Use `measurement_angle_rad` as the config alternative to degrees. A saved window preset or a complete set of `lif_b1`, `lif_b2`, and `lif_reference_wavelength_m` uses the existing Rigg formula.
@@ -44,7 +46,7 @@ pdv batch "waveforms" --config "experiment.toml" --out "results\batch" --pattern
 ```
 
 Useful optional flags:
-- `--preprocess-filter {none,demean,highpass,lowpass,bandpass,remove_sinusoid}`, `--preprocess-order <1..12>`, `--preprocess-low-freq-hz <Hz>`, `--preprocess-high-freq-hz <Hz>`, `--preprocess-median-samples <odd>` (optional extra filtering; core STFT already applies per-window `detrend="constant"` demeaning by default across all modes)
+- `--stft-detrend` / `--no-stft-detrend` (opt-in per-window STFT demeaning; default is plain STFT `detrend_applied=false`), `--preprocess-demean` / `--no-preprocess-demean` (orthogonal whole-record DC removal, combinable with any filter), `--preprocess-filter {none,demean,highpass,lowpass,bandpass,remove_sinusoid}`, `--preprocess-order <1..12>`, `--preprocess-low-freq-hz <Hz>`, `--preprocess-high-freq-hz <Hz>`, `--preprocess-median-samples <odd>`
 - `--time-origin {absolute,event}` and `--event-reference-time-s <seconds>`
 - `--no-pre-event-display` (disable pre-event 0 platform in `velocity_display.csv`)
 - `--no-auto-band-retry` (disable automatic stepped lower-bound retry `[0.20, 0.35, 0.50]` GHz when default search yields `< 5%` measured due to `peak_at_band_boundary`)
@@ -60,7 +62,7 @@ Both `pdv analyze` and the desktop GUI export the same 5 files into the result d
 - `velocity_raw.csv`: Unfiltered working corrected velocity (`<tok>_raw_velocity_m_s`). Never smoothed or quality-gated.
 - `velocity_gated.csv`: Formal quality-gated corrected velocity (`signal_state == measured` and finite). Non-passing frames are written as **empty cells `""`** (never `"nan"`) so OriginPro/Excel import numeric columns cleanly with breaks across gaps.
 - `velocity_display.csv`: **Gapless** OriginPro curve anchored on measured frames and primary event onset, keeping coherent non-boundary working-ridge runs while smoothly bridging/holding gaps and suppressing `peak_at_band_boundary` / trailing outlier plunges (zero blanks across in-window frames).
-- `run_summary.json`: Consolidated provenance (`detrend_applied: true` per-window demeaned STFT), source SHA-256, inferred sample rate, `quality` stats (including `dolan_2010_uncertainty`), `auto_band_retry` trace, `display_processing` provenance (`bridged_intervals`, `backfilled_intervals`, `held_intervals`, `suppressed_working_intervals`, `pre_event_source`), `preprocessing`, warnings, and `outputs`.
+- `run_summary.json`: Consolidated provenance (including `stft_detrend` / per-channel `detrend_applied`, `preprocessing.demean_applied`), source SHA-256, inferred sample rate, `quality` stats (including `dolan_2010_uncertainty`), `auto_band_retry` trace, `display_processing` provenance (`bridged_intervals`, `backfilled_intervals`, `held_intervals`, `suppressed_working_intervals`, `dc_leakage_intervals`, `pre_event_source`), `preprocessing`, warnings, and `outputs`.
 - `spectrogram_ridge.png`: Spectrogram(s) clamped to resolved `[f_min, f_max]` GHz overlaid with dashed `Working ridge` and solid red `Formal gated ridge`, plus measured pass-rate header.
 
 ## 5. Review signal quality & warnings

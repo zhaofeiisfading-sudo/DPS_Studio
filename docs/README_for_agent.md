@@ -46,7 +46,7 @@ pdv analyze "D:\test\raw\shot01.dat" --auto-columns `
 ```
 
 - 常用可选参数：
-  - **可选附加信号预处理**（默认 `none`，注意底层 STFT 现已在所有模式下默认逐窗去均值 `detrend="constant"`）：`--preprocess-filter {none,demean,highpass,lowpass,bandpass,remove_sinusoid}`、`--preprocess-order 4`、`--preprocess-low-freq-hz 5e7`、`--preprocess-high-freq-hz 5e9`、`--preprocess-median-samples 3`
+  - **STFT 与信号预处理**（默认普通 STFT `detrend_applied=false`，无附加滤波；去均值与滤波可独立同时启用）：`--stft-detrend` / `--no-stft-detrend`（STFT 逐窗去均值）、`--preprocess-demean` / `--no-preprocess-demean`（整段去直流均值）、`--preprocess-filter {none,demean,highpass,lowpass,bandpass,remove_sinusoid}`、`--preprocess-order 4`、`--preprocess-low-freq-hz 5e7`、`--preprocess-high-freq-hz 5e9`、`--preprocess-median-samples 3`
   - `--min-freq-hz` / `--max-freq-hz`（未手动指定 `--min-freq-hz` 时，若因低频边界峰导致通过率 `< 5%`，会自动按 `[0.20, 0.35, 0.50]` GHz 阶梯重试并在 `--out` 只输出 1 份最终结果；传 `--no-auto-band-retry` 关闭）
   - `--time-origin event --event-reference-time-s 1.2e-7`（以起跳时刻为时间零点）
   - `--no-pre-event-display`（关闭 `velocity_display.csv` 的事件前零平台）
@@ -63,7 +63,9 @@ voltage_units = "V"
 vacuum_wavelength_m = 1.55e-6
 measurement_angle_deg = 0.0
 window_material = "LiF"
-# 可选预处理（默认 none）：
+# 可选去均值与预处理（默认均为关闭 / none）：
+stft_detrend = false
+preprocess_demean = false
 preprocess_filter = "none"
 ```
 
@@ -84,7 +86,7 @@ results\shot01\
 ├── velocity_gated.csv      # 全时间网格严格门控速度（仅 measured 帧有数；未通过帧为空白单元格 ""）
 ├── velocity_display.csv    # 【绘图推荐 · 全程不断线】主事件起跳归零 + measured 平滑桥接 + 相干工作脊线回填（已抑制贴底/尾端飞点）
 ├── run_summary.json        # 实验条件、质量与 Dolan 2010 不确定度、display_processing 溯源与告警
-└── spectrogram_ridge.png   # 逐窗去均值时频图 + 灰虚线工作脊线 + 红实线正式门控脊线总览（多通道纵向堆叠）
+└── spectrogram_ridge.png   # 时频图 + 灰虚线工作脊线 + 红实线正式门控脊线总览（多通道纵向堆叠）
 ```
 
 > - **`velocity_display.csv` 自 v0.2.2 起默认无断点且内置飞点抑制**：优先以主有效事件作为起跳归零锚点，在缺口与事件尾段过滤 `PEAK_AT_BAND_BOUNDARY` / 非相干跳变，仅保留相干工作脊线并用端点插值/保持维持曲线连续，可直接在 OriginPro / Excel 中出图；所有回填、保持与抑制区间完整记录于 `run_summary.json["display_processing"]` 中。

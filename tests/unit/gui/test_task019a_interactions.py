@@ -348,11 +348,9 @@ def test_task019a_controls_have_complete_english_translations(
     try:
         labels = {label.text() for label in window.findChildren(QLabel)}
         assert "Time Origin" in labels
-        assert "Final Export Velocity" in labels
-        assert window.export_event_time_origin_radio.text() == "Event Time = 0"
-        assert window.export_absolute_time_origin_radio.text() == (
-            "Absolute Experiment Time"
-        )
+        assert "Export Speed" in labels
+        assert window.export_event_time_origin_radio.text() == "Event = 0"
+        assert window.export_absolute_time_origin_radio.text() == "Absolute time"
         assert window.velocity_view.fit_analysis_range_button.text() == (
             "Analysis range"
         )

@@ -1109,7 +1109,7 @@
     </message>
     <message>
         <source>状态</source>
-        <translation type="vanished">Status</translation>
+        <translation>Status</translation>
     </message>
     <message>
         <source>可配置界面已预留；范围写入尚未接入。</source>
@@ -1188,7 +1188,7 @@
     </message>
     <message>
         <source>窗函数</source>
-        <translation type="vanished">Window Function</translation>
+        <translation>Window</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="735"/>
@@ -4228,7 +4228,7 @@ Output directory:
     </message>
     <message>
         <source>去直流均值</source>
-        <translation type="vanished">Demean (Remove DC)</translation>
+        <translation>Remove DC mean</translation>
     </message>
     <message><source>高通滤波</source><translation>High-pass Filter</translation></message>
     <message><source>低通滤波</source><translation>Low-pass Filter</translation></message>
@@ -4364,5 +4364,82 @@ Output directory:
         <source>当前通道尚无{source}：{channel}</source>
         <translation>The current channel has no {source}: {channel}</translation>
     </message>
+</context>
+<context>
+    <name>AccelerationView</name>
+    <message><source>{source} · {angle:g}° · {count}/{total} 点</source><translation>{source} · {angle:g}° · {count}/{total} pts</translation></message>
+    <message><source>来源：最终速度（无符号）；仅区间外、插值与无频点帧留空，包含起跳前数据；有限差分值不代表质量通过。</source><translation>Source: final speed (unsigned). Only out-of-range, interpolated and no-peak frames are blank; pre-event data are included; finite differences do not imply passing quality.</translation></message>
+</context>
+<context>
+    <name>AnalysisRangePanel</name>
+    <message><source>起点</source><translation>Start</translation></message>
+    <message><source>终点</source><translation>End</translation></message>
+</context>
+<context>
+    <name>BatchAnalysisDialog</name>
+    <message><source>去直流</source><translation>DC removed</translation></message>
+    <message><source>STFT 去均值</source><translation>STFT demean</translation></message>
+    <message><source>普通 STFT</source><translation>Plain STFT</translation></message>
+</context>
+<context>
+    <name>MainWindow</name>
+    <message><source>{name} · {rows:,} 点 · {count} 通道 · {rate:.4g} GS/s</source><translation>{name} · {rows:,} pts · {count} ch · {rate:.4g} GS/s</translation></message>
+    <message><source>STFT 配置</source><translation>STFT Settings</translation></message>
+    <message><source>STFT 去均值</source><translation>STFT demean</translation></message>
+    <message><source>勾选后在加窗前减去每个 STFT 分析窗口内的均值（逐窗去均值）；默认关闭，即普通 STFT。</source><translation>When checked, subtract each STFT window's mean before tapering (per-window demean). Off by default: plain STFT.</translation></message>
+    <message><source>预设</source><translation>Preset</translation></message>
+    <message><source>重叠</source><translation>Overlap</translation></message>
+    <message><source>NFFT</source><translation>NFFT</translation></message>
+    <message><source>更换数据</source><translation>Change Data</translation></message>
+    <message><source>高通</source><translation>High-pass</translation></message>
+    <message><source>低通</source><translation>Low-pass</translation></message>
+    <message><source>带通</source><translation>Band-pass</translation></message>
+    <message><source>去正弦</source><translation>Remove sinusoid</translation></message>
+    <message><source>先减去整段波形的直流均值，可与滤波、中值和 STFT 去均值组合。</source><translation>Subtract the whole-record DC mean first; combinable with filters, median and STFT demean.</translation></message>
+    <message><source>中值去刺窗口（奇数点）；1 为关闭。</source><translation>Median despike window (odd samples); 1 disables it.</translation></message>
+    <message><source>类型</source><translation>Type</translation></message>
+    <message><source>中值</source><translation>Median</translation></message>
+    <message><source>下限</source><translation>Low</translation></message>
+    <message><source>上限</source><translation>High</translation></message>
+    <message><source>重置</source><translation>Reset</translation></message>
+    <message><source>恢复原始未处理波形</source><translation>Restore the raw unprocessed waveform</translation></message>
+    <message><source>整段信号的附加滤波；修改后立即生效，不修改原始文件。</source><translation>Extra whole-record filter; changes apply immediately and never modify the source file.</translation></message>
+    <message><source>策略</source><translation>Strategy</translation></message>
+    <message><source>起点</source><translation>Start</translation></message>
+    <message><source>终点</source><translation>End</translation></message>
+    <message><source>频带下限</source><translation>Band Low</translation></message>
+    <message><source>频带上限</source><translation>Band High</translation></message>
+    <message><source>上</source><translation>Upper</translation></message>
+    <message><source>下</source><translation>Lower</translation></message>
+    <message><source>上/下边界控制点数</source><translation>Upper/lower boundary control points</translation></message>
+    <message><source>通道</source><translation>Channel</translation></message>
+    <message><source>控制点</source><translation>Points</translation></message>
+    <message><source>范围</source><translation>Range</translation></message>
+    <message><source>波长</source><translation>Wavelength</translation></message>
+    <message><source>窗口</source><translation>Window</translation></message>
+    <message><source>角度</source><translation>Angle</translation></message>
+    <message><source>导出目标</source><translation>Export Target</translation></message>
+    <message><source>结果</source><translation>Result</translation></message>
+    <message><source>起跳归零</source><translation>Event = 0</translation></message>
+    <message><source>绝对时间</source><translation>Absolute time</translation></message>
+    <message><source>导出速度</source><translation>Export Speed</translation></message>
+    <message><source>导出内容</source><translation>Contents</translation></message>
+    <message><source>目录</source><translation>Folder</translation></message>
+    <message><source>选择目录</source><translation>Choose Folder</translation></message>
+    <message><source>含起跳前平台</source><translation>Include pre-event plateau</translation></message>
+    <message><source>加速度 CSV</source><translation>Acceleration CSV</translation></message>
+    <message><source>可选额外生成 acceleration.csv（原始差分，默认关闭）；不影响 5 个标准输出文件。</source><translation>Optionally also write acceleration.csv (raw differences, off by default); the 5 standard outputs are unchanged.</translation></message>
+    <message><source>{start:.2f} – {end:.2f} μs</source><translation>{start:.2f} – {end:.2f} μs</translation></message>
+    <message><source>中值 {n}</source><translation>Median {n}</translation></message>
+    <message><source>当前：无附加预处理。</source><translation>Current: no extra preprocessing.</translation></message>
+    <message><source>预处理已更新。</source><translation>Preprocessing updated.</translation></message>
+    <message><source>信号预处理已更新：{mode}{demean}{median}</source><translation>Signal preprocessing updated: {mode}{demean}{median}</translation></message>
+    <message><source>STFT 模式已更新。</source><translation>STFT mode updated.</translation></message>
+    <message><source>STFT 逐窗去均值：{state}</source><translation>STFT per-window demean: {state}</translation></message>
+    <message><source>已恢复原始波形。</source><translation>Raw waveform restored.</translation></message>
+</context>
+<context>
+    <name>RidgeView</name>
+    <message><source>可信 {measured}/{total} ({ratio:.1f}%)</source><translation>Trusted {measured}/{total} ({ratio:.1f}%)</translation></message>
 </context>
 </TS>

@@ -30,13 +30,14 @@ def _sine_record(
     return SignalRecord(time_s, voltage_v, source_path=source_path)
 
 
-def _default_stft(record: SignalRecord, *, nfft: int | None = 256) -> STFTResult:
+def _default_stft(record: SignalRecord, *, nfft: int | None = 256, **options: bool) -> STFTResult:
     return compute_stft(
         record,
         window_length_samples=256,
         overlap_samples=128,
         nfft=nfft,
         window_name="hann",
+        **options,
     )
 
 
@@ -54,7 +55,7 @@ def test_known_bin_centered_sine_has_expected_peak_and_metadata() -> None:
     assert result.hop_samples == 128
     assert result.scaling == "spectrum"
     assert result.is_one_sided is True
-    assert result.detrend_applied is True
+    assert result.detrend_applied is False
     assert result.boundary_padding_applied is False
 
 
@@ -98,29 +99,35 @@ def test_larger_nfft_densifies_grid_without_changing_frame_count() -> None:
     assert np.diff(zero_padded.frequency_hz)[0] < np.diff(base.frequency_hz)[0]
 
 
-def test_constant_input_is_removed_in_each_window() -> None:
+def test_constant_input_keeps_dc_by_default_and_can_be_demeaned() -> None:
     time_s = np.arange(512, dtype=np.float64) / 1024.0
     record = SignalRecord(time_s, np.full(time_s.size, 3.25))
 
     result = _default_stft(record)
+    demeaned = _default_stft(record, detrend=True)
 
-    np.testing.assert_array_equal(result.spectrum, 0.0)
+    assert result.detrend_applied is False
+    assert demeaned.detrend_applied is True
+    np.testing.assert_array_equal(result.spectrum[0], 3.25)
+    np.testing.assert_array_equal(demeaned.spectrum, 0.0)
+    np.testing.assert_array_equal(result.time_s, demeaned.time_s)
+    np.testing.assert_array_equal(result.frequency_hz, demeaned.frequency_hz)
 
 
 def test_demeaning_precedes_windowing_and_uses_each_frame_mean() -> None:
     time_s = np.arange(1024, dtype=np.float64) / 1024.0
     voltage = 3.25 + 0.5 * time_s + np.sin(2 * np.pi * 11.5 * time_s)
-    result = _default_stft(SignalRecord(time_s, voltage), nfft=512)
+    result = _default_stft(SignalRecord(time_s, voltage), nfft=512, detrend=True)
     frames = np.lib.stride_tricks.sliding_window_view(voltage, 256)[::128]
     window = get_window("hann", 256)
     expected = np.fft.rfft((frames - frames.mean(axis=1, keepdims=True)) * window, n=512)
     np.testing.assert_allclose(result.spectrum, expected.T / window.sum(), atol=1e-15, rtol=1e-13)
 
 
-@pytest.mark.parametrize("flag", [False, 1, np.bool_(True)])
-def test_stft_result_requires_explicit_detrend_metadata(flag: bool) -> None:
+@pytest.mark.parametrize("flag", [None, 1, np.bool_(True)])
+def test_stft_result_requires_boolean_detrend_metadata(flag: bool) -> None:
     result = _default_stft(_sine_record())
-    with pytest.raises(STFTConfigurationError, match="detrend_applied must be True"):
+    with pytest.raises(STFTConfigurationError, match="detrend_applied must be a bool"):
         replace(result, detrend_applied=flag)
 
 

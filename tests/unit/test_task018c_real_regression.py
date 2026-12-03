@@ -24,7 +24,7 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _analyze(mode: AutomaticRidgeExtractionMode):
+def _analyze(mode: AutomaticRidgeExtractionMode, *, detrend: bool):
     configuration = load_workflow_config(
         REPOSITORY_ROOT / "configs" / "pdv_studio_defaults.toml",
         repository_root=REPOSITORY_ROOT,
@@ -45,6 +45,7 @@ def _analyze(mode: AutomaticRidgeExtractionMode):
     analyses = analyze_profile(
         loaded.records,
         profile=configuration.analysis.default_profile,
+        detrend=detrend,
         analysis_start_time_s=start_s,
         analysis_end_time_s=end_s,
         manual_event_reference_time_s=None,
@@ -65,24 +66,24 @@ def _analyze(mode: AutomaticRidgeExtractionMode):
     return analyses["pdv_channel_2"], source
 
 
-def test_frame_1015_is_formally_promoted_and_legacy_remains_recoverable() -> None:
+@pytest.mark.parametrize(("detrend", "legacy_hz", "continuity_hz", "velocity_m_s"), [
+    (False, 508.751027843821e6, 211.379347724094e6, 163.81899448617307),
+    (True, 508.749573599772e6, 211.362362228432e6, 163.8058307270347),
+])
+def test_frame_1015_is_formally_promoted_and_legacy_remains_recoverable(
+    detrend: bool, legacy_hz: float, continuity_hz: float, velocity_m_s: float,
+) -> None:
     continuity, source = _analyze(
-        AutomaticRidgeExtractionMode.CONTINUITY_ASSISTED
+        AutomaticRidgeExtractionMode.CONTINUITY_ASSISTED, detrend=detrend,
     )
     source_hash = _sha256(source)
-    legacy, _ = _analyze(AutomaticRidgeExtractionMode.LEGACY_STRONGEST_PEAK)
+    legacy, _ = _analyze(AutomaticRidgeExtractionMode.LEGACY_STRONGEST_PEAK, detrend=detrend)
     assert _sha256(source) == source_hash
 
     frame = 1015
-    # Per-window demeaning shifts the two sub-bin estimates; the selected
-    # branches, quality decision and continuity candidate rank stay the same.
-    assert legacy.refined_result.refined_frequency_hz[frame] == pytest.approx(
-        508.749573599772e6
-    )
+    assert legacy.refined_result.refined_frequency_hz[frame] == pytest.approx(legacy_hz)
     assert math.isnan(legacy.refined_velocity_m_s[frame])
-    assert continuity.refined_result.refined_frequency_hz[frame] == pytest.approx(
-        211.362362228432e6
-    )
+    assert continuity.refined_result.refined_frequency_hz[frame] == pytest.approx(continuity_hz)
     assert continuity.signal_detection_result.signal_states[frame].value == "measured"
     assert continuity.automatic_ridge_selection_result.origins[frame] is (
         RidgeSelectionOrigin.CONTINUITY_ASSISTED_ALTERNATIVE
@@ -111,9 +112,7 @@ def test_frame_1015_is_formally_promoted_and_legacy_remains_recoverable() -> Non
         ),
     ).apparent_velocity_m_s[0]
     assert continuity.refined_velocity_m_s[frame] == pytest.approx(expected)
-    assert continuity.refined_velocity_m_s[frame] == pytest.approx(
-        163.8058307270347
-    )
+    assert continuity.refined_velocity_m_s[frame] == pytest.approx(velocity_m_s)
     assert (
         continuity.stream_event_candidates.primary_candidate_time_s
         == legacy.stream_event_candidates.primary_candidate_time_s

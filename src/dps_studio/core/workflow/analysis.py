@@ -65,6 +65,7 @@ def compute_profile_stfts(
     records: Mapping[str, SignalRecord],
     *,
     profile: AnalysisProfile,
+    detrend: bool = False,
 ) -> Mapping[str, STFTResult]:
     """Compute reusable per-channel STFT results for one immutable profile."""
     if not isinstance(profile, AnalysisProfile):
@@ -75,6 +76,7 @@ def compute_profile_stfts(
         overlap_samples=profile.overlap_samples,
         nfft=profile.nfft,
         window_name=profile.window_name,
+        detrend=detrend,
     )
 
 
@@ -85,6 +87,7 @@ def compute_configuration_stfts(
     overlap_samples: int,
     nfft: int,
     window_name: str,
+    detrend: bool = False,
 ) -> Mapping[str, STFTResult]:
     """Compute only STFT, without ridge, detection, or velocity work."""
     if not isinstance(records, Mapping) or not records:
@@ -101,6 +104,7 @@ def compute_configuration_stfts(
             overlap_samples=overlap_samples,
             nfft=nfft,
             window_name=window_name,
+            detrend=detrend,
         )
     return MappingProxyType(results)
 
@@ -109,6 +113,7 @@ def analyze_profile(
     records: Mapping[str, SignalRecord],
     *,
     profile: AnalysisProfile,
+    detrend: bool = False,
     event_start_time_s: float | None = None,
     analysis_start_time_s: float | None = None,
     analysis_end_time_s: float | None = None,
@@ -135,6 +140,7 @@ def analyze_profile(
         overlap_samples=profile.overlap_samples,
         nfft=profile.nfft,
         window_name=profile.window_name,
+        detrend=detrend,
         minimum_frequency_hz=profile.minimum_frequency_hz,
         maximum_frequency_hz=profile.maximum_frequency_hz,
         event_start_time_s=event_start_time_s,
@@ -166,6 +172,7 @@ def analyze_configuration(
     window_name: str,
     minimum_frequency_hz: float,
     maximum_frequency_hz: float,
+    detrend: bool = False,
     event_start_time_s: float | None = None,
     analysis_start_time_s: float | None = None,
     analysis_end_time_s: float | None = None,
@@ -191,6 +198,7 @@ def analyze_configuration(
         overlap_samples=overlap_samples,
         nfft=nfft,
         window_name=window_name,
+        detrend=detrend,
     )
     return analyze_stft_results(
         stft_results,

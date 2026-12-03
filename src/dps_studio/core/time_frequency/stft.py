@@ -24,13 +24,16 @@ def compute_stft(
     overlap_samples: int,
     nfft: int | None = None,
     window_name: str = "hann",
+    detrend: bool = False,
 ) -> STFTResult:
-    """Compute a one-sided STFT after subtracting the mean of each frame."""
+    """Compute a one-sided STFT with optional mean subtraction in each frame."""
     if not isinstance(record, SignalRecord):
         raise STFTConfigurationError(
             "record must be a SignalRecord instance; "
             f"got {type(record).__name__}."
         )
+    if not isinstance(detrend, bool):
+        raise STFTConfigurationError("detrend must be a bool.")
     if not record.is_uniformly_sampled:
         source_context = (
             f"; source_path={record.source_path!s}"
@@ -79,7 +82,7 @@ def compute_stft(
             nperseg=validated_window_length,
             noverlap=validated_overlap,
             nfft=resolved_nfft,
-            detrend="constant",
+            detrend="constant" if detrend else False,
             return_onesided=True,
             boundary=None,
             padded=False,
@@ -109,7 +112,7 @@ def compute_stft(
         source_metadata=record.metadata,
         scaling="spectrum",
         is_one_sided=True,
-        detrend_applied=True,
+        detrend_applied=detrend,
         boundary_padding_applied=False,
     )
 

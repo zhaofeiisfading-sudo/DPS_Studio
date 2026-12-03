@@ -17,8 +17,8 @@ from shiboken6 import Shiboken
 from dps_studio.gui.icons import vector_icon
 
 
-PLOT_AXIS_COLOR = "#A1A1AA"
-PLOT_TEXT_COLOR = "#52525B"
+PLOT_AXIS_COLOR = "#8494A8"
+PLOT_TEXT_COLOR = "#4A5568"
 PLOT_GRID_ALPHA = 0.11
 
 
@@ -44,8 +44,8 @@ def add_plot_legend(plot_widget: Any) -> Any:
     return plot_widget.addLegend(
         offset=(12, 12),
         brush=pg.mkBrush(255, 255, 255, 225),
-        pen=pg.mkPen("#E4E4E7"),
-        labelTextColor="#3F3F46",
+        pen=pg.mkPen("#C4CCD7"),
+        labelTextColor="#364354",
         verSpacing=-2,
     )
 
@@ -240,7 +240,7 @@ class PlotCrosshairHud(QObject):
         self._plot = plot_widget
         self._formatter = formatter
         self.crosshair_readout_label = _HudReadout(width_sample)
-        color = QColor("#71717A")
+        color = QColor("#6B778A")
         color.setAlpha(120)
         pen = pg.mkPen(color, width=1.0, style=Qt.PenStyle.DashLine)
         self.lines = tuple(pg.InfiniteLine(angle=angle, movable=False, pen=pen) for angle in (90, 0))

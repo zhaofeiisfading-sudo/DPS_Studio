@@ -1267,13 +1267,10 @@ class RidgeView(_ResultSourceView):
         if total == 0:
             text = self.tr("分析范围内没有时间帧。")
         else:
-            text = self.tr(
-                "正式可信帧 {measured} / {total} ({ratio:.1f}%) · 工作脊线覆盖 {coverage:.1f}%"
-            ).format(
+            text = self.tr("可信 {measured}/{total} ({ratio:.1f}%)").format(
                 measured=measured,
                 total=total,
                 ratio=100.0 * measured / total,
-                coverage=100.0 * covered / total,
             )
         state_counts = Counter(state.name for state in states)
         working_counts = Counter(source.name for source in analysis.working_source)
@@ -1281,6 +1278,16 @@ class RidgeView(_ResultSourceView):
             summary=", ".join(f"{name}={count}" for name, count in state_counts.items()),
             working=", ".join(f"{name}={count}" for name, count in working_counts.items()),
         )
+        if total:
+            coverage_line = self.tr(
+                "正式可信帧 {measured} / {total} ({ratio:.1f}%) · 工作脊线覆盖 {coverage:.1f}%"
+            ).format(
+                measured=measured,
+                total=total,
+                ratio=100.0 * measured / total,
+                coverage=100.0 * covered / total,
+            )
+            detail = f"{coverage_line}\n{detail}"
         return text, detail
 
     def _render_channel(self, channel_name: str, *, fit_view: bool) -> None:

@@ -320,42 +320,29 @@ def test_portable_selection_is_explicit_and_full_suite_retains_raw_tests():
 def test_local_scientific_chain_matches_windows_reference(tmp_path):
     reference = json.loads((ROOT / "tests/reference/macos_portable_reference_v014.json").read_text())["snapshot"]
     actual = capture_snapshot(ROOT / "data/raw/20260607.csv", tmp_path / "exports")
-    # Retain the v0.1.4 input, configuration, grids, and export schema as
-    # historical controls. The window-mean change has its own numeric anchors.
+    # Compare the restored plain-STFT science against the immutable v0.1.4
+    # fixture while accounting for the explicit detrending metadata and version.
     assert actual["software_version"] == __version__
-    assert actual["contract_version"] == 2
+    assert actual["contract_version"] == 3
     assert reference["contract_version"] == 1
     assert actual["input_unchanged"]
-    for key in ("sample_count", "input_lf_sha256", "config_lf_sha256", "config", "profile", "units"):
-        assert actual[key] == reference[key]
-
-    measured_rows = {"pdv_channel_1": 393, "pdv_channel_2": 384, "synthetic_chirp": 47}
-    refined_midpoints_hz = {"pdv_channel_1": 730591701.881, "pdv_channel_2": 730495191.616,
-                            "synthetic_chirp": 552396349.971}
+    reference["contract_version"] = 3
+    reference["software_version"] = __version__
     actual_channels = actual["channels"] | actual["synthetic"]["channels"]
     historical_channels = reference["channels"] | reference["synthetic"]["channels"]
     assert actual_channels.keys() == historical_channels.keys()
     for name, channel in actual_channels.items():
-        historical = historical_channels[name]
-        assert channel["stft"] == historical["stft"] | {"detrend_applied": True}
-        assert channel["frame_count"] == historical["frame_count"]
-        assert channel["vectors"]["time_s"] == historical["vectors"]["time_s"]
-        assert channel["vectors"]["frequency_grid_hz"] == historical["vectors"]["frequency_grid_hz"]
-        assert channel["event_selection"]["primary_time_s"] == historical["event_selection"]["primary_time_s"]
-        assert channel["signal_state_counts"]["measured"] == measured_rows[name]
-        refined = channel["vectors"]["refined_frequency_hz"]
-        assert refined[len(refined) // 2] == pytest.approx(refined_midpoints_hz[name], rel=1e-9)
+        assert channel["stft"]["detrend_applied"] is False
+        historical_channels[name]["stft"]["detrend_applied"] = False
 
     for channel, schema in actual["export_schema"].items():
-        historical_schema = reference["export_schema"][channel]
-        assert schema == historical_schema | {
-            "version": __version__,
-            "quality_passed": historical_schema["quality_passed"] | {"rows": measured_rows[channel]},
-        }
-    # The same-version release gate must reject the plain-STFT fixture.
-    report = compare_snapshots(reference | {"software_version": __version__}, actual)
-    assert report["status"] == "FAIL"
-    assert any(failure.startswith("snapshot.contract_version:") for failure in report["failures"])
+        assert schema["version"] == __version__
+        reference["export_schema"][channel]["version"] = __version__
+    report = compare_snapshots(reference, actual)
+    assert report["status"] == "PASS", report["failures"]
+    assert report["nan_mask_equality"] and report["quality_flag_equality"]
+    assert report["ridge_bin_equality"] and report["event_selection_equality"]
+    assert report["row_count_equality"] and report["schema_equality"]
 
 
 @pytest.mark.parametrize("change", ["bytes", "mode", "missing"])

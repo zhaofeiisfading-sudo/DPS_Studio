@@ -110,6 +110,7 @@ class _AnalysisWorker(QRunnable):
                     overlap_samples=parameters.overlap_samples,
                     nfft=parameters.nfft,
                     window_name=parameters.window_name,
+                    detrend=configuration.stft_detrend,
                 )
                 analyses = _empty_analyses()
             else:
@@ -122,6 +123,7 @@ class _AnalysisWorker(QRunnable):
                         overlap_samples=parameters.overlap_samples,
                         nfft=parameters.nfft,
                         window_name=parameters.window_name,
+                        detrend=configuration.stft_detrend,
                     )
                 )
                 region = request.ridge_search_region or _default_ridge_search_region(

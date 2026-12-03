@@ -16,6 +16,7 @@ from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication, QImage
 
 from dps_studio import __version__, cli
 from dps_studio.cli import main
+from dps_studio.cli_config import read_config, write_cli_config
 from dps_studio.cli_plots import headless_plot_application, render_bundle_spectrogram_ridge
 from dps_studio.core.analysis_profiles import AnalysisParameterOverrides
 from dps_studio.core.export import (
@@ -341,6 +342,9 @@ def test_analyze_exports_exact_gui_session_results(tmp_path: Path, experiment: d
     summary = _read_json(output / "run_summary.json")
     assert summary["source_sha256"] == _sha256(source) == before
     assert summary["input_unchanged"] is True
+    assert summary["analysis_parameters"]["stft_detrend"] is False
+    assert summary["analysis_parameters"]["preprocess_demean"] is False
+    assert all(stft["detrend_applied"] is False for stft in summary["stft_and_ridge"].values())
     assert summary["experimental_conditions"]["voltage_units"] == {
         "pdv_channel_1": "mV", "pdv_channel_2": "V",
     }
@@ -647,7 +651,10 @@ def test_auto_band_retry_recovers_higher_beat_in_single_output(
     assert no_retry_summary["quality"]["pdv_channel_1"]["measured_fraction"] < 0.05
 
 
-def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("suffix", "use_flags"), [("json", True), ("toml", False)])
+def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(
+    tmp_path: Path, suffix: str, use_flags: bool,
+) -> None:
     sample_rate_hz = 20.0e9
     time_s = np.arange(8192, dtype=np.float64) / sample_rate_hz
     beat = np.where(time_s >= 150.0e-9, 1.0 * np.sin(2.0 * np.pi * 1.8e9 * time_s), 0.0)
@@ -658,9 +665,8 @@ def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(
     np.savetxt(in_dir / "shot_a.csv", np.column_stack((time_s, beat + low_bias)), delimiter=",")
     np.savetxt(in_dir / "shot_b.dat", np.column_stack((time_s, beat + low_bias)), delimiter=" ")
 
-    cfg_path = tmp_path / "batch_cfg.json"
-    cfg_path.write_text(
-        json.dumps({
+    cfg_path = tmp_path / f"batch_cfg.{suffix}"
+    write_cli_config(cfg_path, {
             "auto_columns": True,
             "time_unit": "s",
             "voltage_units": "V",
@@ -669,14 +675,17 @@ def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(
             "window_material": "LiF",
             "preprocess_filter": "highpass",
             "preprocess_low_freq_hz": 100.0e6,
-        }),
-        encoding="utf-8",
-    )
+            "stft_detrend": not use_flags,
+            "preprocess_demean": not use_flags,
+    })
+    assert read_config(cfg_path)["stft_detrend"] is not use_flags
+    assert read_config(cfg_path)["preprocess_demean"] is not use_flags
 
     out_dir = tmp_path / "mixed_out"
+    flags = ["--stft-detrend", "--preprocess-demean"] if use_flags else []
     assert main([
         "batch", str(in_dir), "--config", str(cfg_path),
-        "--out", str(out_dir), "--pattern", "*.csv;*.dat",
+        "--out", str(out_dir), "--pattern", "*.csv;*.dat", *flags,
     ]) == 0
 
     batch_summary = _read_json(out_dir / "batch_summary.json")
@@ -690,7 +699,29 @@ def test_batch_multi_pattern_csv_and_dat_with_preprocessing_and_gapless_display(
         assert display_rows
         assert all(row["ch1_display_velocity_m_s"] != "" for row in display_rows)
         summary = _read_json(run_dir / "run_summary.json")
-        assert summary["analysis_parameters"]["preprocessing"]["filter_type"] == "highpass"
+        parameters = summary["analysis_parameters"]
+        assert parameters["stft_detrend"] is True
+        assert parameters["preprocess_demean"] is True
+        assert parameters["preprocessing"]["filter_type"] == "highpass"
+        assert parameters["preprocessing"]["demean_applied"] is True
+        assert summary["stft_and_ridge"]["pdv_channel_1"]["detrend_applied"] is True
         assert summary["display_processing"]["pdv_channel_1"]["gapless_working_backfill"] is True
+
+
+def test_analyze_demean_flags_are_independent(tmp_path: Path, experiment: dict) -> None:
+    source = _signal(tmp_path / "independent.csv")
+    config = _config(tmp_path, experiment | {"stft_detrend": True, "preprocess_demean": False})
+    out = tmp_path / "single"
+    assert main([
+        "analyze", str(source), "--config", str(config), "--out", str(out),
+        "--no-stft-detrend", "--preprocess-demean",
+    ]) == 0
+    summary = _read_json(out / "run_summary.json")
+    parameters = summary["analysis_parameters"]
+    assert parameters["preprocess_demean"] is True
+    assert parameters["preprocessing"]["active"] is True
+    assert parameters["preprocessing"]["filter_type"] == "none"
+    assert parameters["stft_detrend"] is False
+    assert all(stft["detrend_applied"] is False for stft in summary["stft_and_ridge"].values())
 
 

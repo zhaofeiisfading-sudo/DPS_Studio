@@ -33,6 +33,7 @@ OPTIONAL_ANALYSIS_PARAMETERS = (
     "window_name", "event_reference_time_s", "include_acceleration",
     "acceleration_fit_window_s", "preprocess_filter", "preprocess_order",
     "preprocess_low_freq_hz", "preprocess_high_freq_hz", "preprocess_median_samples",
+    "stft_detrend", "preprocess_demean",
 )
 LIF_FIELDS = ("lif_b1", "lif_b2", "lif_reference_wavelength_m")
 
@@ -180,6 +181,7 @@ def preprocessing_config(config: Mapping[str, object]) -> SignalPreprocessingCon
         low_cutoff_hz=optional_number(config, "preprocess_low_freq_hz"),
         high_cutoff_hz=optional_number(config, "preprocess_high_freq_hz"),
         median_kernel_samples=1 if median is None else median,
+        demean=optional_bool(config, "preprocess_demean") is True,
     )
 
 
