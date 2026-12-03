@@ -97,8 +97,8 @@ def test_global_style_configures_all_combobox_popups_including_dialogs(
             assert isinstance(combo.itemDelegate(), QStyledItemDelegate)
             palette = combo.view().palette()
             assert palette.color(QPalette.ColorRole.Base) == QColor("#ffffff")
-            assert palette.color(QPalette.ColorRole.Text) == QColor("#1b2a3b")
-            assert palette.color(QPalette.ColorRole.HighlightedText) == QColor("#102a43")
+            assert palette.color(QPalette.ColorRole.Text) == QColor("#1F1F1F")
+            assert palette.color(QPalette.ColorRole.HighlightedText) == QColor("#1F1F1F")
             assert (
                 _contrast_ratio(
                     palette.color(QPalette.ColorRole.HighlightedText),
@@ -140,7 +140,7 @@ def test_combobox_popup_hover_selected_and_disabled_items_remain_legible(
         image, (x0, y0, x1, y1) = _grab_popup_image(qapp, combo, hover_row=4)
         try:
             bg = image.pixelColor(max(x0 + 4, x1 - 12), (y0 + y1) // 2)
-            assert bg == QColor("#d2e5f3")
+            assert bg == QColor("#E4E4E4")
             darkest = QColor("#ffffff")
             for x in range(x0 + 6, min(x1 - 6, x0 + 180)):
                 for y in range(y0 + 3, y1 - 3):

@@ -12,6 +12,7 @@ import pytest
 from PySide6.QtCore import QEventLoop, QThread, QTimer
 from PySide6.QtWidgets import QApplication, QFileIconProvider
 
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.analysis_profiles import AnalysisProfileId
 from dps_studio.core.models import SignalRecord
 from dps_studio.core.physics import WindowMaterial
@@ -107,8 +108,8 @@ def test_native_directory_icon_has_fallback_and_toolbar_is_compact(
     assert not native_icons.native_directory_icon().isNull()
     window = MainWindow(translation_manager=translation_manager())
     try:
-        assert window.main_toolbar.iconSize().width() == 20
-        assert window.main_toolbar.iconSize().height() == 20
+        assert window.main_toolbar.iconSize().width() == 15
+        assert window.main_toolbar.iconSize().height() == 15
         assert window.action_open_data.text() == "打开数据…"
     finally:
         window.close()
@@ -247,7 +248,7 @@ def test_full_gui_analysis_uses_real_core_arrays_and_reaches_result_ready(
         _velocity_x, velocity_y = window.velocity_view.display_curve.getData()
         np.testing.assert_array_equal(
             velocity_y,
-            current.plot_velocity_m_s,
+            build_display_velocity_curve(current).values,
         )
         assert window.velocity_view.apparent_curve is None
         assert set(window.comparison_view.curves) == set(analyses)

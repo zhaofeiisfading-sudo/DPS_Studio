@@ -4,10 +4,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pytest
 from PySide6.QtCore import QSettings, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.ridge import RidgeCorridorConstraint
 from dps_studio.core.workflow import load_workflow_config
 from dps_studio.gui.analysis_adapter import AnalysisResultSource
@@ -326,7 +326,7 @@ def test_extraction_mode_controls_keep_widget_group_model_and_run_path_aligned(
         qapp.processEvents()
 
 
-def test_display_connector_is_guided_only_presentation_and_preserves_formal_data(
+def test_guided_velocity_display_matches_bundle_and_preserves_formal_data(
     qapp: QApplication,
     tmp_path: Path,
 ) -> None:
@@ -361,25 +361,16 @@ def test_display_connector_is_guided_only_presentation_and_preserves_formal_data
         )
         window.velocity_view.display_velocity_check.setChecked(True)
         qapp.processEvents()
-        connector = window.velocity_view.display_connector
-        assert connector is not None
-        connector_time_us, connector_velocity_m_s = connector.getData()
-        finite_indices = np.flatnonzero(
-            np.isfinite(analysis.working_corrected_velocity_m_s)
-            & (analysis.stft_result.time_s >= session.event_reference_time_s)
+        display = window.velocity_view.display_curve
+        assert display is not None
+        time_us, velocity_m_s = display.getData()
+        np.testing.assert_array_equal(velocity_m_s, build_display_velocity_curve(analysis).values)
+        np.testing.assert_array_equal(
+            time_us, (analysis.stft_result.time_s - session.event_reference_time_s) * 1e6,
         )
-        assert finite_indices.size > 0
-        first = int(finite_indices[0])
-        assert connector_time_us[0] == pytest.approx(0.0)
-        assert connector_time_us[1] == pytest.approx(
-            (
-                analysis.stft_result.time_s[first]
-                - session.event_reference_time_s
-            )
-            * 1.0e6
-        )
-        assert connector_velocity_m_s[1] == pytest.approx(
-            analysis.working_corrected_velocity_m_s[first]
+        assert window.velocity_view.formal_curve is not None
+        np.testing.assert_array_equal(
+            window.velocity_view.formal_curve.getData()[1], analysis.corrected_velocity_m_s,
         )
         np.testing.assert_array_equal(
             analysis.signal_detection_result.apparent_velocity_m_s,
@@ -390,7 +381,6 @@ def test_display_connector_is_guided_only_presentation_and_preserves_formal_data
         qapp.processEvents()
         assert window.velocity_view.display_curve is not None
         assert window.velocity_view.formal_curve is None
-        assert window.velocity_view.display_connector is not None
         np.testing.assert_array_equal(
             analysis.signal_detection_result.apparent_velocity_m_s,
             formal_before,

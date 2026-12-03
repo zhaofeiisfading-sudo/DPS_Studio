@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 
+import numpy as np
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from dps_studio.core.models import SignalRecord
@@ -18,6 +19,7 @@ from dps_studio.core.workflow import (
     analyze_stft_results,
     compute_configuration_stfts,
 )
+from dps_studio.core.workflow.band_retry import run_auto_band_retry
 from dps_studio.gui.analysis_session import (
     AnalysisRange,
     AnalysisRunConfiguration,
@@ -62,6 +64,7 @@ class AnalysisRequest:
     )
     event_reference_time_s: float | None = None
     ridge_search_region: RidgeSearchRegion | None = None
+    auto_band_retry: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,42 +129,63 @@ class _AnalysisWorker(QRunnable):
                         detrend=configuration.stft_detrend,
                     )
                 )
-                region = request.ridge_search_region or _default_ridge_search_region(
+                default_region = _default_ridge_search_region(
                     stft_results,
                     minimum_frequency_hz=parameters.minimum_frequency_hz,
                     maximum_frequency_hz=parameters.maximum_frequency_hz,
                 )
-                analyses = analyze_stft_results(
-                    stft_results,
-                    minimum_frequency_hz=region.frequency_min_hz,
-                    maximum_frequency_hz=region.frequency_max_hz,
-                    profile_name=parameters.provenance_name,
-                    analysis_start_time_s=region.time_start_s,
-                    analysis_end_time_s=region.time_end_s,
-                    manual_event_reference_time_s=event_reference_time_s,
-                    vacuum_wavelength_m=configuration.vacuum_wavelength_m,
-                    detection_config=configuration.detection_config,
-                    event_candidate_config=configuration.event_candidate_config,
-                    automatic_ridge_selection_config=(
-                        configuration.automatic_ridge_selection_config
-                    ),
-                    velocity_correction_config=(
-                        configuration.velocity_correction_config
-                    ),
-                    background_guard_window_scale=(
-                        configuration.background_guard_window_scale
-                    ),
-                    minimum_background_bin_count=(
-                        configuration.minimum_background_bin_count
-                    ),
-                    assume_pre_event_zero_for_display=(
-                        configuration.enable_pre_event_display
-                    ),
-                    pre_event_display_velocity_m_s=(
-                        configuration.pre_event_display_velocity_m_s
-                    ),
-                    ridge_constraints=request.ridge_constraints,
-                )
+                region = request.ridge_search_region or default_region
+
+                def evaluate_band(
+                    channels: Mapping[str, STFTResult], minimum_frequency_hz: float,
+                ) -> Mapping[str, ChannelAnalysis]:
+                    return analyze_stft_results(
+                        channels,
+                        minimum_frequency_hz=minimum_frequency_hz,
+                        maximum_frequency_hz=region.frequency_max_hz,
+                        profile_name=parameters.provenance_name,
+                        analysis_start_time_s=region.time_start_s,
+                        analysis_end_time_s=region.time_end_s,
+                        manual_event_reference_time_s=event_reference_time_s,
+                        vacuum_wavelength_m=configuration.vacuum_wavelength_m,
+                        detection_config=configuration.detection_config,
+                        event_candidate_config=configuration.event_candidate_config,
+                        automatic_ridge_selection_config=(
+                            configuration.automatic_ridge_selection_config
+                        ),
+                        velocity_correction_config=(
+                            configuration.velocity_correction_config
+                        ),
+                        background_guard_window_scale=(
+                            configuration.background_guard_window_scale
+                        ),
+                        minimum_background_bin_count=(
+                            configuration.minimum_background_bin_count
+                        ),
+                        assume_pre_event_zero_for_display=(
+                            configuration.enable_pre_event_display
+                        ),
+                        pre_event_display_velocity_m_s=(
+                            configuration.pre_event_display_velocity_m_s
+                        ),
+                        ridge_constraints=request.ridge_constraints,
+                    )
+
+                baseline = dict(evaluate_band(stft_results, region.frequency_min_hz))
+                analyses = baseline
+                if (
+                    request.auto_band_retry
+                    and parameters.minimum_frequency_hz == parameters.base_profile.minimum_frequency_hz
+                    and region.frequency_min_hz == default_region.frequency_min_hz
+                ):
+                    analyses, _, _ = run_auto_band_retry(
+                        analyses=baseline,
+                        minimum_frequency_hz=region.frequency_min_hz,
+                        maximum_frequency_hz=region.frequency_max_hz,
+                        evaluate_channel=lambda name, low_hz: evaluate_band(
+                            {name: stft_results[name]}, low_hz
+                        )[name],
+                    )
         except Exception as exc:
             self.signals.failed.emit(
                 request.generation_id,
@@ -194,7 +218,12 @@ def _default_ridge_search_region(
     axis_max = min(float(result.frequency_hz[-1]) for result in stft_results.values())
     frequency_min = max(float(minimum_frequency_hz), axis_min)
     frequency_max = min(float(maximum_frequency_hz), axis_max)
-    if frequency_min >= frequency_max:
+    if frequency_min >= frequency_max or any(
+        np.count_nonzero(
+            (frequency_min <= result.frequency_hz) & (result.frequency_hz <= frequency_max)
+        ) < 2
+        for result in stft_results.values()
+    ):
         frequency_min, frequency_max = axis_min, axis_max
     return RidgeSearchRegion(
         time_start_s=time_start,

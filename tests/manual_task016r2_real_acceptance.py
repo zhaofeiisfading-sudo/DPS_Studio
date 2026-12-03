@@ -19,6 +19,7 @@ import numpy as np
 from PySide6.QtCore import QEventLoop, QSettings, QTimer
 
 from dps_studio.core.analysis_profiles import AnalysisProfile
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.ridge import RidgeCorridorConstraint
 from dps_studio.core.workflow import (
     analyze_stft_results,
@@ -348,51 +349,30 @@ def _gui_acceptance(
 
         analysis = session.valid_guided_channel_analyses["pdv_channel_2"]
         formal_before = analysis.signal_detection_result.apparent_velocity_m_s.copy()
-        connector = window.velocity_view.display_connector
-        if connector is None:
-            raise AssertionError("Display-only pre-event connector was not drawn.")
-        connector_time_us, connector_velocity_m_s = connector.getData()
-        if connector_time_us.size != 2 or connector_velocity_m_s.size != 2:
-            raise AssertionError("Display-only connector must contain exactly two points.")
-        finite_after_reference = np.flatnonzero(
-            np.isfinite(analysis.signal_detection_result.apparent_velocity_m_s)
-            & (analysis.stft_result.time_s >= session.event_reference_time_s)
-        )
-        if finite_after_reference.size == 0:
-            raise AssertionError("No formal Guided velocity exists after the selected reference.")
-        first = int(finite_after_reference[0])
-        if not np.isclose(connector_time_us[0], session.event_reference_time_s * 1.0e6):
-            raise AssertionError("Connector point A does not use the event reference time.")
-        if not np.isclose(connector_time_us[1], analysis.stft_result.time_s[first] * 1.0e6):
-            raise AssertionError("Connector point B is not the first formal Guided point.")
-        if not np.isclose(
-            connector_velocity_m_s[1],
-            analysis.signal_detection_result.apparent_velocity_m_s[first],
-        ):
-            raise AssertionError("Connector point B does not use the formal velocity.")
+        display = build_display_velocity_curve(analysis)
+        view = window.velocity_view
+        time_us, values = view.display_curve.getData()
+        np.testing.assert_array_equal(values, display.values)
         np.testing.assert_array_equal(
-            analysis.signal_detection_result.apparent_velocity_m_s,
-            formal_before,
+            view.formal_curve.getData()[1], analysis.corrected_velocity_m_s,
         )
-        connector_center_us = float(np.mean(connector_time_us))
-        connector_minimum_m_s = float(np.min(connector_velocity_m_s))
-        connector_maximum_m_s = float(np.max(connector_velocity_m_s))
+        assert display.pre_event_time_s is not None
+        transition_us = display.pre_event_time_s * 1e6
+        near_event = np.abs(time_us - transition_us) <= 0.025
         window.velocity_view.plot_widget.setXRange(
-            connector_center_us - 0.025,
-            connector_center_us + 0.025,
-            padding=0.0,
+            transition_us - 0.025, transition_us + 0.025, padding=0.0,
         )
         window.velocity_view.plot_widget.setYRange(
-            connector_minimum_m_s - 4.0,
-            connector_maximum_m_s + 4.0,
+            float(np.nanmin(values[near_event])) - 4.0,
+            float(np.nanmax(values[near_event])) + 4.0,
             padding=0.0,
         )
         application.processEvents()
-        screenshots.append(_capture(window, "pre_event_display_connector_zh.png"))
+        screenshots.append(_capture(window, "pre_event_display_zh.png"))
         window.velocity_view.display_velocity_check.setChecked(False)
         application.processEvents()
-        if window.velocity_view.display_connector is not None:
-            raise AssertionError("Connector remained after display-only rendering was disabled.")
+        assert view.formal_curve is None
+        np.testing.assert_array_equal(view.display_curve.getData()[1], display.values)
         np.testing.assert_array_equal(
             analysis.signal_detection_result.apparent_velocity_m_s,
             formal_before,
@@ -418,11 +398,11 @@ def _gui_acceptance(
                 "velocity_source": window.velocity_view.result_source,
                 "velocity_channel_selector_count": window.velocity_view.channel_combo.count(),
                 "comparison_series_count": len(window.comparison_view.curves),
-                "connector_points": {
-                    "time_us": connector_time_us.tolist(),
-                    "velocity_m_s": connector_velocity_m_s.tolist(),
+                "display_transition": {
+                    "time_us": transition_us,
+                    "pre_event_intervals": display.pre_event_intervals,
                     "formal_array_unchanged": True,
-                    "hidden_when_display_disabled": True,
+                    "diagnostic_hidden_when_disabled": True,
                 },
             },
             screenshots,

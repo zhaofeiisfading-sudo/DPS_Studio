@@ -17,8 +17,8 @@ from shiboken6 import Shiboken
 from dps_studio.gui.icons import vector_icon
 
 
-PLOT_AXIS_COLOR = "#8494A8"
-PLOT_TEXT_COLOR = "#4A5568"
+PLOT_AXIS_COLOR = "#999999"
+PLOT_TEXT_COLOR = "#555555"
 PLOT_GRID_ALPHA = 0.11
 
 
@@ -44,8 +44,8 @@ def add_plot_legend(plot_widget: Any) -> Any:
     return plot_widget.addLegend(
         offset=(12, 12),
         brush=pg.mkBrush(255, 255, 255, 225),
-        pen=pg.mkPen("#C4CCD7"),
-        labelTextColor="#364354",
+        pen=pg.mkPen("#D4D4D4"),
+        labelTextColor=PLOT_TEXT_COLOR,
         verSpacing=-2,
     )
 

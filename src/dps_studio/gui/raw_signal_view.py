@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+import numpy as np
 import pyqtgraph as pg  # type: ignore[import-untyped]
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (
@@ -42,6 +43,7 @@ class RawSignalView(QWidget):
         super().__init__(parent)
         self._records: Mapping[str, SignalRecord] = {}
         self._curves: dict[str, Any] = {}
+        self._voltage_bounds_mv: dict[str, tuple[float, float]] = {}
         self._data_bounds_s: tuple[float, float] | None = None
         self._boundary_hovered = False
 
@@ -139,7 +141,27 @@ class RawSignalView(QWidget):
         layout.addLayout(stack, 1)
 
     def _fit_waveform(self) -> None:
-        self.plot_widget.autoRange()
+        if self._data_bounds_s is None:
+            return
+        start_s, end_s = self._data_bounds_s
+        self.plot_widget.setXRange(start_s * 1e6, end_s * 1e6, padding=0.02)
+        self._fit_visible_voltage()
+
+    def _fit_visible_voltage(self) -> None:
+        selected = self.channel_combo.currentData()
+        bounds = [
+            bounds for name, bounds in self._voltage_bounds_mv.items()
+            if selected == "__all__" or name == selected
+        ]
+        if not bounds:
+            self.plot_widget.setYRange(-1.0, 1.0, padding=0.0)
+            return
+        y_min_mv = min(lower for lower, _ in bounds)
+        y_max_mv = max(upper for _, upper in bounds)
+        if y_min_mv == y_max_mv:
+            y_min_mv -= 1.0
+            y_max_mv += 1.0
+        self.plot_widget.setYRange(y_min_mv, y_max_mv, padding=0.05)
 
     def set_records(self, records: Mapping[str, SignalRecord]) -> None:
         """Display records without mutating, smoothing, or combining them."""
@@ -151,13 +173,20 @@ class RawSignalView(QWidget):
         add_plot_legend(self.plot_widget)
         self.plot_widget.addItem(self.analysis_region)
         self._curves.clear()
+        self._voltage_bounds_mv.clear()
         self.channel_combo.blockSignals(True)
         self.channel_combo.clear()
         self.channel_combo.addItem(self.tr("全部通道"), "__all__")
         for index, (channel_name, record) in enumerate(records.items()):
+            voltage_mv = record.voltage_v * 1e3
+            finite_mv = voltage_mv[np.isfinite(voltage_mv)]
+            if finite_mv.size:
+                self._voltage_bounds_mv[channel_name] = (
+                    float(finite_mv.min()), float(finite_mv.max())
+                )
             curve = _RawCurve(
                 record.time_s * 1e6,
-                record.voltage_v * 1e3,
+                voltage_mv,
                 pen=pg.mkPen(self._COLORS[index % len(self._COLORS)], width=1.0),
                 name=channel_name,
                 connect="finite",
@@ -169,7 +198,6 @@ class RawSignalView(QWidget):
         self.channel_combo.setCurrentIndex(0)
         self.channel_combo.setEnabled(bool(records))
         self.channel_combo.blockSignals(False)
-        self.plot_widget.autoRange()
         if records:
             start_time_s = max(record.start_time_s for record in records.values())
             end_time_s = min(record.end_time_s for record in records.values())
@@ -181,11 +209,7 @@ class RawSignalView(QWidget):
             )
             self.set_analysis_region_s(start_time_s, end_time_s)
             self.analysis_region.setVisible(True)
-            self.plot_widget.setXRange(
-                start_time_s * 1e6,
-                end_time_s * 1e6,
-                padding=0.02,
-            )
+            self._fit_waveform()
         else:
             self._data_bounds_s = None
             self.analysis_region.setVisible(False)
@@ -220,6 +244,7 @@ class RawSignalView(QWidget):
         selected = str(self.channel_combo.currentData())
         for channel_name, curve in self._curves.items():
             curve.setVisible(selected == "__all__" or selected == channel_name)
+        self._fit_visible_voltage()
         self._emit_channel_selection()
 
     def _emit_channel_selection(self) -> None:

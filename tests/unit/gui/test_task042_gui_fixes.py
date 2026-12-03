@@ -11,6 +11,7 @@ from PySide6.QtCore import QEventLoop, QPointF, QSettings, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel
 
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.preprocessing import PreprocessFilterType
 from dps_studio.core.ridge import (
     ManualFrequencyBoundary,
@@ -420,7 +421,7 @@ def test_dual_channel_views_keep_all_channels_and_fall_back_to_automatic(
         assert velocity.display_curve is not None
         np.testing.assert_array_equal(
             velocity.display_curve.getData()[1],
-            automatic["pdv_channel_2"].plot_velocity_m_s,
+            build_display_velocity_curve(automatic["pdv_channel_2"]).values,
         )
         ridge = window.ridge_view
         ridge.channel_combo.setCurrentIndex(ridge.channel_combo.findData("pdv_channel_2"))

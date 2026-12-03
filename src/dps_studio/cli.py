@@ -53,7 +53,6 @@ from dps_studio.core.preprocessing import (
     preprocess_records,
     preprocessing_metadata,
 )
-from dps_studio.core.quality import SignalState
 from dps_studio.core.time_frequency import STFTResult
 from dps_studio.core.workflow import (
     ChannelAnalysis,
@@ -63,6 +62,7 @@ from dps_studio.core.workflow import (
     configure_channel_event_reference,
     load_workflow_config,
 )
+from dps_studio.core.workflow.band_retry import measured_frame_counts, run_auto_band_retry
 from dps_studio.runtime_paths import (
     RuntimeStorageError,
     application_resource_path,
@@ -74,7 +74,6 @@ from dps_studio.runtime_paths import (
 )
 
 _COMMAND_ERRORS = (DPSStudioError, ResultExportError, OSError, ValueError, LookupError, OverflowError)
-_LOW_FREQ_RETRY_STEPS_HZ = (0.20e9, 0.35e9, 0.50e9)
 _EXPECTED_SAMPLE_RATE_MIN_HZ = 1.0e8
 _EXPECTED_SAMPLE_RATE_MAX_HZ = 1.0e12
 
@@ -343,53 +342,6 @@ def _search_region(
     return _SearchRegion(start, end, low, high)
 
 
-def _measured_fraction(analysis: ChannelAnalysis) -> tuple[int, int, float]:
-    states = analysis.signal_detection_result.signal_states
-    total = len(states)
-    measured = sum(state is SignalState.MEASURED for state in states)
-    return measured, total, (measured / total if total else 0.0)
-
-
-def _should_retry_low_freq_band(
-    analysis: ChannelAnalysis,
-    bound_min_hz: float,
-) -> tuple[bool, dict[str, object]]:
-    states = analysis.signal_detection_result.signal_states
-    in_window = [
-        idx for idx, state in enumerate(states) if state is not SignalState.OUTSIDE_ANALYSIS_WINDOW
-    ]
-    measured, total, measured_fraction = _measured_fraction(analysis)
-    if not in_window or measured_fraction >= 0.05:
-        return False, {
-            "in_window_frames": len(in_window),
-            "boundary_peaked_frames": 0,
-            "boundary_peaked_fraction": 0.0,
-            "measured_fraction": measured_fraction,
-        }
-    freqs = analysis.stft_result.frequency_hz
-    df_hz = float(freqs[1] - freqs[0]) if freqs.size > 1 else 0.0
-    threshold_hz = bound_min_hz + 3.0 * df_hz + 1e-6
-    boundary_count = 0
-    working = analysis.working_frequency_hz
-    for idx in in_window:
-        val = float(working[idx])
-        if (
-            states[idx] is SignalState.PEAK_AT_BAND_BOUNDARY
-            and math.isfinite(val)
-            and val <= threshold_hz
-        ):
-            boundary_count += 1
-    boundary_fraction = boundary_count / len(in_window)
-    return boundary_fraction >= 0.50, {
-        "in_window_frames": len(in_window),
-        "boundary_peaked_frames": boundary_count,
-        "boundary_peaked_fraction": boundary_fraction,
-        "measured_frames": measured,
-        "total_frames": total,
-        "measured_fraction": measured_fraction,
-    }
-
-
 def _evaluate_band(
     *,
     stfts: Mapping[str, STFTResult],
@@ -431,150 +383,6 @@ def _evaluate_band(
             pre_event_display_velocity_m_s=base.plot.pre_event_display_velocity_m_s,
         )
         for name, analysis in raw_analyses.items()
-    }
-
-
-def _run_auto_band_retry(
-    *,
-    analyses: dict[str, ChannelAnalysis],
-    stfts: Mapping[str, STFTResult],
-    region: _SearchRegion,
-    retry_enabled: bool,
-    explicit_min_freq: bool,
-    reference: float | None,
-    reference_source: str | None,
-    pre_event_enabled: bool,
-    parameters: AnalysisRunParameters,
-    base: WorkflowConfiguration,
-    experiment: Experiment,
-) -> tuple[dict[str, ChannelAnalysis], dict[str, tuple[float, float]], dict[str, object]]:
-    channel_bounds: dict[str, tuple[float, float]] = {
-        name: (region.frequency_min_hz, region.frequency_max_hz) for name in analyses
-    }
-    if not retry_enabled:
-        reason = (
-            "explicit_minimum_frequency_hz"
-            if explicit_min_freq
-            else "disabled_by_caller"
-        )
-        return analyses, channel_bounds, {
-            "enabled": False,
-            "reason": reason,
-            "triggered": False,
-            "channels": {
-                name: {
-                    "triggered": False,
-                    "baseline_min_freq_hz": region.frequency_min_hz,
-                    "selected_min_freq_hz": region.frequency_min_hz,
-                    "baseline_measured_fraction": _measured_fraction(analysis)[2],
-                    "final_measured_fraction": _measured_fraction(analysis)[2],
-                    "attempts": [],
-                    "accepted": False,
-                }
-                for name, analysis in analyses.items()
-            },
-        }
-
-    updated = dict(analyses)
-    channel_reports: dict[str, object] = {}
-    any_triggered = False
-
-    for name, baseline in analyses.items():
-        base_measured, base_total, base_fraction = _measured_fraction(baseline)
-        trigger_ok, trigger_diag = _should_retry_low_freq_band(baseline, region.frequency_min_hz)
-        if not trigger_ok:
-            channel_reports[name] = {
-                "triggered": False,
-                "baseline_min_freq_hz": region.frequency_min_hz,
-                "selected_min_freq_hz": region.frequency_min_hz,
-                "baseline_measured_fraction": base_fraction,
-                "final_measured_fraction": base_fraction,
-                "trigger_diagnostics": trigger_diag,
-                "attempts": [],
-                "accepted": False,
-            }
-            continue
-
-        any_triggered = True
-        stft = stfts[name]
-        attempts: list[dict[str, object]] = []
-        chosen_analysis = baseline
-        chosen_min_hz = region.frequency_min_hz
-        accepted_reason = "kept_baseline"
-
-        best_cand: tuple[float, float, ChannelAnalysis] | None = None
-        for cand_min in _LOW_FREQ_RETRY_STEPS_HZ:
-            if cand_min <= region.frequency_min_hz + 1e-6 or cand_min >= region.frequency_max_hz:
-                continue
-            bins_in_band = int(
-                np.count_nonzero(
-                    (stft.frequency_hz >= cand_min) & (stft.frequency_hz <= region.frequency_max_hz)
-                )
-            )
-            if bins_in_band < 2:
-                continue
-            cand_analysis = _evaluate_band(
-                stfts={name: stft},
-                minimum_frequency_hz=cand_min,
-                maximum_frequency_hz=region.frequency_max_hz,
-                time_start_s=region.time_start_s,
-                time_end_s=region.time_end_s,
-                reference=reference,
-                reference_source=reference_source,
-                pre_event_enabled=pre_event_enabled,
-                parameters=parameters,
-                base=base,
-                experiment=experiment,
-            )[name]
-            cand_measured, cand_total, cand_fraction = _measured_fraction(cand_analysis)
-            improvement = cand_fraction - base_fraction
-            attempts.append(
-                {
-                    "min_freq_hz": cand_min,
-                    "measured": cand_measured,
-                    "total_frames": cand_total,
-                    "measured_fraction": cand_fraction,
-                    "improvement": improvement,
-                }
-            )
-            if best_cand is None or cand_fraction > best_cand[0]:
-                best_cand = (cand_fraction, cand_min, cand_analysis)
-            if cand_fraction >= 0.15 and improvement >= 0.10:
-                chosen_analysis = cand_analysis
-                chosen_min_hz = cand_min
-                accepted_reason = "first_ge_0.15_and_delta_ge_0.10"
-                break
-        else:
-            if best_cand is not None and (best_cand[0] - base_fraction) >= 0.05:
-                chosen_analysis = best_cand[2]
-                chosen_min_hz = best_cand[1]
-                accepted_reason = "best_delta_ge_0.05"
-            else:
-                accepted_reason = "insufficient_improvement"
-
-        updated[name] = chosen_analysis
-        channel_bounds[name] = (chosen_min_hz, region.frequency_max_hz)
-        final_measured, _, final_fraction = _measured_fraction(chosen_analysis)
-        channel_reports[name] = {
-            "triggered": True,
-            "baseline_min_freq_hz": region.frequency_min_hz,
-            "selected_min_freq_hz": chosen_min_hz,
-            "baseline_measured_frames": base_measured,
-            "baseline_measured_fraction": base_fraction,
-            "final_measured_frames": final_measured,
-            "final_measured_fraction": final_fraction,
-            "trigger_diagnostics": trigger_diag,
-            "attempts": attempts,
-            "accepted": accepted_reason in {"first_ge_0.15_and_delta_ge_0.10", "best_delta_ge_0.05"},
-            "accepted_reason": accepted_reason,
-            "total_frames": base_total,
-        }
-
-    return updated, channel_bounds, {
-        "enabled": True,
-        "candidate_steps_hz": list(_LOW_FREQ_RETRY_STEPS_HZ),
-        "triggered": any_triggered,
-        "channels": channel_reports,
     }
 
 
@@ -727,7 +535,6 @@ def _analyze(
 
     explicit_min_freq = optional_number(resolved_config, "minimum_frequency_hz") is not None
     auto_band_retry_opt = optional_bool(resolved_config, "auto_band_retry")
-    retry_enabled = (auto_band_retry_opt is not False) and (not explicit_min_freq)
 
     parameters = build_analysis_run_parameters(
         base_profile=profiles[profile_id],
@@ -743,31 +550,34 @@ def _analyze(
         detrend=stft_detrend,
     )
     region = _search_region(stfts, parameters, start, end)
-    baseline_analyses = _evaluate_band(
-        stfts=stfts,
+    def evaluate_band(
+        channels: Mapping[str, STFTResult], minimum_frequency_hz: float,
+    ) -> dict[str, ChannelAnalysis]:
+        return _evaluate_band(
+            stfts=channels,
+            minimum_frequency_hz=minimum_frequency_hz,
+            maximum_frequency_hz=region.frequency_max_hz,
+            time_start_s=region.time_start_s,
+            time_end_s=region.time_end_s,
+            reference=reference,
+            reference_source=reference_source,
+            pre_event_enabled=pre_event_enabled,
+            parameters=parameters,
+            base=base,
+            experiment=experiment,
+        )
+
+    disabled_reason = None
+    if explicit_min_freq:
+        disabled_reason = "explicit_minimum_frequency_hz"
+    elif auto_band_retry_opt is False:
+        disabled_reason = "disabled_by_caller"
+    analyses, channel_bounds, retry_report = run_auto_band_retry(
+        analyses=evaluate_band(stfts, region.frequency_min_hz),
         minimum_frequency_hz=region.frequency_min_hz,
         maximum_frequency_hz=region.frequency_max_hz,
-        time_start_s=region.time_start_s,
-        time_end_s=region.time_end_s,
-        reference=reference,
-        reference_source=reference_source,
-        pre_event_enabled=pre_event_enabled,
-        parameters=parameters,
-        base=base,
-        experiment=experiment,
-    )
-    analyses, channel_bounds, retry_report = _run_auto_band_retry(
-        analyses=baseline_analyses,
-        stfts=stfts,
-        region=region,
-        retry_enabled=retry_enabled,
-        explicit_min_freq=explicit_min_freq,
-        reference=reference,
-        reference_source=reference_source,
-        pre_event_enabled=pre_event_enabled,
-        parameters=parameters,
-        base=base,
-        experiment=experiment,
+        evaluate_channel=lambda name, low_hz: evaluate_band({name: stfts[name]}, low_hz)[name],
+        disabled_reason=disabled_reason,
     )
 
     from dps_studio.cli_plots import headless_plot_application, render_bundle_spectrogram_ridge
@@ -851,7 +661,7 @@ def _analyze(
 
     channel_summary: dict[str, dict[str, object]] = {}
     for name, analysis in analyses.items():
-        measured, total, measured_fraction = _measured_fraction(analysis)
+        measured, total, measured_fraction = measured_frame_counts(analysis)
         if measured == 0:
             print(
                 f"pdv analyze: warning: channel {name} produced 0/{total} measured frames.",

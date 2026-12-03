@@ -104,14 +104,14 @@ def test_navigation_never_computes_stft_and_cached_plot_is_reused(
         window.close()
 
 
-def test_quick_analysis_waits_for_region_then_continues_to_velocity(
+def test_stepwise_stft_waits_for_region_then_continues_to_velocity(
     qapp: QApplication,
     tmp_path: Path,
 ) -> None:
     window = MainWindow(translation_manager=translation_manager())
     try:
         window.set_loaded_result(_event_result(tmp_path))
-        _wait_for_analysis(window, window.action_quick_analysis.trigger)
+        _wait_for_analysis(window, window.compute_stft_button.click)
         assert window.analysis_session.stft_valid
         assert not window.analysis_session.channel_analyses
         assert window.workflow_state is WorkflowState.STFT_READY

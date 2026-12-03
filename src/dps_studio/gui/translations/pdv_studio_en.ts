@@ -2972,20 +2972,14 @@ The TASK-014 version connects only read-only data import and raw-signal display.
         <translation>The manual upper and lower boundaries cross. Adjust them and rerun the analysis.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="3112"/>
-        <location filename="../main_window.py" line="3392"/>
-        <source>请调整脊线搜索区域，然后确认并继续分析。</source>
-        <translation>Adjust the Ridge Search Region, then confirm it to continue.</translation>
-    </message>
-    <message>
         <location filename="../main_window.py" line="3124"/>
         <source>请先计算时频图并建立脊线搜索区域。</source>
         <translation>Compute the spectrogram and establish a Ridge Search Region first.</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="3948"/>
-        <source>打开数据后计算 STFT，并停在脊线搜索区域确认。</source>
-        <translation>Open data, compute the STFT, and stop for Ridge Search Region confirmation.</translation>
+        <source>运行自动分析并打开速度曲线。</source>
+        <translation>Run automatic analysis and open the velocity curve.</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="3963"/>
@@ -3707,8 +3701,8 @@ Working-point sources: {working}</translation>
     <message>
         <location filename="../result_views.py" line="1159"/>
         <location filename="../result_views.py" line="1249"/>
-        <source>显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。</source>
-        <translation>Show formal/trusted apparent and corrected velocities; quality gates do not remove points from the default main curve.</translation>
+        <source>叠加正式表观速度和修正速度；主曲线与 velocity_display.csv 一致。</source>
+        <translation>Overlay formal apparent and corrected velocities. The main curve matches velocity_display.csv.</translation>
     </message>
     <message>
         <location filename="../result_views.py" line="1172"/>
@@ -3726,8 +3720,8 @@ Working-point sources: {working}</translation>
     </message>
     <message>
         <location filename="../result_views.py" line="1244"/>
-        <source>复核页显示与两列简表相同的最终速度数组。</source>
-        <translation>The review page shows the same final velocity array as the two-column simple CSV.</translation>
+        <source>复核页显示 velocity_display.csv 的速度曲线。</source>
+        <translation>The review page shows the velocity curve from velocity_display.csv.</translation>
     </message>
     <message>
         <location filename="../result_views.py" line="1439"/>
@@ -4044,14 +4038,14 @@ Output directory:
     <message><source>将视图适配到当前显示的有效速度结果。</source><translation>Fit the view to the currently displayed valid velocity results.</translation></message>
     <message><source>正式显示速度（含事件前平台约定）</source><translation>Formal Display Velocity (Including Pre-event Platform Convention)</translation></message>
     <message><source>显示诊断曲线</source><translation>Show Diagnostic Curves</translation></message>
-    <message><source>显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。</source><translation>Show formal/trusted apparent and corrected velocities; quality gates do not remove points from the default main curve.</translation></message>
+    <message><source>叠加正式表观速度和修正速度；主曲线与 velocity_display.csv 一致。</source><translation>Overlay formal apparent and corrected velocities. The main curve matches velocity_display.csv.</translation></message>
     <message><source>速度</source><translation>Velocity</translation></message>
     <message>
         <source>当前没有{source}分析结果。</source>
         <translation type="vanished">No {source} analysis result is currently available.</translation>
     </message>
     <message><source>当前预览中没有通道：{channel}</source><translation>The current preview has no channel named {channel}.</translation></message>
-    <message><source>复核页显示与两列简表相同的最终速度数组。</source><translation>The review page shows the same final velocity array as the two-column simple CSV.</translation></message>
+    <message><source>复核页显示 velocity_display.csv 的速度曲线。</source><translation>The review page shows the velocity curve from velocity_display.csv.</translation></message>
     <message><source>最终速度</source><translation>Final Velocity</translation></message>
     <message><source>诊断：formal 表观速度</source><translation>Diagnostic: Formal Apparent Velocity</translation></message>
     <message><source>诊断：formal 修正速度</source><translation>Diagnostic: Formal Corrected Velocity</translation></message>
@@ -4102,14 +4096,14 @@ Output directory:
     <message><source>将视图适配到当前显示的有效速度结果。</source><translation>Fit the view to the currently displayed valid velocity results.</translation></message>
     <message><source>正式显示速度（含事件前平台约定）</source><translation>Formal Display Velocity (Including Pre-event Platform Convention)</translation></message>
     <message><source>显示诊断曲线</source><translation>Show Diagnostic Curves</translation></message>
-    <message><source>显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。</source><translation>Show formal/trusted apparent and corrected velocities; quality gates do not remove points from the default main curve.</translation></message>
+    <message><source>叠加正式表观速度和修正速度；主曲线与 velocity_display.csv 一致。</source><translation>Overlay formal apparent and corrected velocities. The main curve matches velocity_display.csv.</translation></message>
     <message><source>速度</source><translation>Velocity</translation></message>
     <message>
         <source>当前没有{source}分析结果。</source>
         <translation type="vanished">No {source} analysis result is currently available.</translation>
     </message>
     <message><source>当前预览中没有通道：{channel}</source><translation>The current preview has no channel named {channel}.</translation></message>
-    <message><source>复核页显示与两列简表相同的最终速度数组。</source><translation>The review page shows the same final velocity array as the two-column simple CSV.</translation></message>
+    <message><source>复核页显示 velocity_display.csv 的速度曲线。</source><translation>The review page shows the velocity curve from velocity_display.csv.</translation></message>
     <message><source>最终速度</source><translation>Final Velocity</translation></message>
     <message><source>诊断：formal 表观速度</source><translation>Diagnostic: Formal Apparent Velocity</translation></message>
     <message><source>诊断：formal 修正速度</source><translation>Diagnostic: Formal Corrected Velocity</translation></message>

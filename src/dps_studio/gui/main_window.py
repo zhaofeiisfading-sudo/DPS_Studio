@@ -157,7 +157,7 @@ from dps_studio.gui.update_dialog import (
 )
 from dps_studio.gui.window_preset_editor import WindowPresetEditor, window_preset_path
 from dps_studio.gui.styles import configure_action_button_cursors, set_field_state
-from dps_studio.gui.workstation import ElidedLabel, WorkflowNavigation
+from dps_studio.gui.workstation import ElidedLabel, ScienceTabs, WorkflowNavigation
 from dps_studio.runtime_paths import application_resource_root, user_settings_path
 from dps_studio.updates import UpdateCheck
 
@@ -239,7 +239,7 @@ class MainWindow(QMainWindow):
         self._data_controller = DataImportController()
         self._import_worker: ImportWorker | None = None
         self._import_busy = False
-        self._import_then_stft = False
+        self._import_then_quick_analysis = False
         self._pending_drop: str | None = None
         self._close_when_idle = False
         self._load_result: DelimitedSignalLoadResult | None = None
@@ -250,7 +250,6 @@ class MainWindow(QMainWindow):
         self._pending_analysis_source = AnalysisResultSource.AUTOMATIC
         self._pending_navigation_tab: int | None = None
         self._pending_candidate_detection = False
-        self._quick_analysis_waiting = False
         self._continue_to_velocity_after_analysis = False
         self._current_guided_channel: str | None = None
         self._export_output_directory: Path | None = None
@@ -720,7 +719,7 @@ class MainWindow(QMainWindow):
         self.main_toolbar = QToolBar(self.tr("常用工具"), self)
         self.main_toolbar.setObjectName("mainToolbar")
         self.main_toolbar.setMovable(False)
-        self.main_toolbar.setIconSize(QSize(20, 20))
+        self.main_toolbar.setIconSize(QSize(15, 15))
         self.main_toolbar.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
@@ -756,7 +755,7 @@ class MainWindow(QMainWindow):
             self.workflow_navigation.addItem(QListWidgetItem(label))
         self.workflow_navigation.setCurrentRow(0)
 
-        self.science_tabs = QTabWidget()
+        self.science_tabs = ScienceTabs()
         self.science_tabs.setObjectName("scienceTabs")
         self.science_tabs.setDocumentMode(True)
         self.science_tabs.setUsesScrollButtons(False)
@@ -1543,6 +1542,7 @@ class MainWindow(QMainWindow):
         )
         self.export_include_pre_event_check.setObjectName("includePreEventDisplayRows")
         self.export_include_pre_event_check.setChecked(True)
+        self.export_include_pre_event_check.toggled.connect(self._refresh_export_controls)
         self.export_include_pre_event_check.setToolTip(
             self.tr(
                 "仅控制 velocity_display.csv 的起跳前显示平台；"
@@ -2082,7 +2082,7 @@ class MainWindow(QMainWindow):
     def _busy(self) -> bool:
         return self._analysis_adapter.busy or self._import_busy
 
-    def _open_data(self, *, continue_to_stft: bool = False) -> bool:
+    def _open_data(self, *, quick_analysis: bool = False) -> bool:
         if self._busy:
             return False
         selected_path, _selected_filter = QFileDialog.getOpenFileName(
@@ -2093,7 +2093,7 @@ class MainWindow(QMainWindow):
         )
         if not selected_path:
             return False
-        return self._import_file(Path(selected_path), continue_to_stft=continue_to_stft)
+        return self._import_file(Path(selected_path), quick_analysis=quick_analysis)
 
     @staticmethod
     def _dropped_file(mime_data: QMimeData) -> str | None:
@@ -2139,7 +2139,7 @@ class MainWindow(QMainWindow):
             return
         self._import_file(Path(path))
 
-    def _import_file(self, path: Path, *, continue_to_stft: bool = False) -> bool:
+    def _import_file(self, path: Path, *, quick_analysis: bool = False) -> bool:
         try:
             regular_file = S_ISREG(path.stat().st_mode)
         except OSError:
@@ -2154,18 +2154,18 @@ class MainWindow(QMainWindow):
         try:
             if dialog.exec() != int(dialog.DialogCode.Accepted):
                 return False
-            return self._start_import(dialog.load_request(), continue_to_stft=continue_to_stft)
+            return self._start_import(dialog.load_request(), quick_analysis=quick_analysis)
         finally:
             dialog.deleteLater()
 
-    def _start_import(self, request: SignalLoadRequest, *, continue_to_stft: bool = False) -> bool:
+    def _start_import(self, request: SignalLoadRequest, *, quick_analysis: bool = False) -> bool:
         if self._busy:
             return False
         worker = ImportWorker(self._data_controller, request)
         worker.signals.finished.connect(self._import_finished)
         worker.signals.failed.connect(self._import_failed)
         self._import_worker = worker
-        self._import_then_stft = continue_to_stft
+        self._import_then_quick_analysis = quick_analysis
         self._import_busy = True
         self._busy_changed(True)
         self.statusBar().showMessage(self.tr("正在读取 {name}…").format(name=request.path.name))
@@ -2174,11 +2174,11 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _import_finished(self, result: DelimitedSignalLoadResult) -> None:
-        continue_to_stft = self._import_then_stft
+        quick_analysis = self._import_then_quick_analysis
         if not self._close_when_idle:
             self.set_loaded_result(result)
         self._finish_import()
-        if continue_to_stft and not self._close_when_idle:
+        if quick_analysis and not self._close_when_idle:
             self.run_quick_analysis()
 
     @Slot(str, str)
@@ -2192,7 +2192,7 @@ class MainWindow(QMainWindow):
     def _finish_import(self) -> None:
         self._import_worker = None
         self._import_busy = False
-        self._import_then_stft = False
+        self._import_then_quick_analysis = False
         self.statusBar().clearMessage()
         self._busy_changed(False)
 
@@ -2699,7 +2699,6 @@ class MainWindow(QMainWindow):
         self._sync_ridge_search_region_controls()
         if not changed:
             return
-        self._quick_analysis_waiting = True
         self._clear_downstream_presentation(
             self.tr("脊线搜索区域已变化；STFT 保持有效，请确认区域后继续。")
         )
@@ -3733,6 +3732,10 @@ class MainWindow(QMainWindow):
         configuration = self._session.run_configuration
         if configuration is None:
             return
+        self.velocity_view.set_display_options(
+            pre_event_enabled=configuration.enable_pre_event_display,
+            pre_event_velocity_m_s=configuration.pre_event_display_velocity_m_s,
+        )
         self.velocity_view.set_time_origin(self._session.export_time_origin)
         self.acceleration_view.set_time_origin(self._session.export_time_origin)
         guided = (
@@ -3924,30 +3927,12 @@ class MainWindow(QMainWindow):
         return started
 
     def run_quick_analysis(self) -> bool:
-        """Compute STFT if needed, then stop at the region checkpoint."""
+        """Import if needed, then run automatic analysis through velocity."""
         if self._busy:
             return False
         if not self._session.records:
-            return self._open_data(continue_to_stft=True)
-        self._pending_candidate_detection = False
-        self._continue_to_velocity_after_analysis = False
-        self._quick_analysis_waiting = True
-        if self._session.stft_valid and self._session.stft_results:
-            self._sync_ridge_search_region_controls()
-            self.select_workflow_step(1)
-            self.science_tabs.setCurrentWidget(self.spectrogram_view)
-            self.spectrogram_view.set_search_region_interaction(
-                visible=True,
-                editable=True,
-            )
-            self._set_analysis_status(
-                self.tr("请调整脊线搜索区域，然后确认并继续分析。")
-            )
-            return True
-        started = self.run_stft_analysis()
-        if not started:
-            self._quick_analysis_waiting = False
-        return started
+            return self._open_data(quick_analysis=True)
+        return self.run_automatic_analysis()
 
     def confirm_search_region_and_continue(self) -> bool:
         """Run the shared automatic post-STFT workflow after human confirmation."""
@@ -3958,7 +3943,6 @@ class MainWindow(QMainWindow):
                 self.tr("请先计算时频图并建立脊线搜索区域。"), alert=True
             )
             return False
-        self._quick_analysis_waiting = False
         self._continue_to_velocity_after_analysis = True
         started = self.run_staged_automatic_analysis()
         if not started:
@@ -4015,14 +3999,15 @@ class MainWindow(QMainWindow):
                 self._session.stft_results if self._session.stft_valid else {}
             ),
             ridge_search_region=self._session.ridge_search_region,
+            auto_band_retry=True,
         )
-        self._quick_analysis_waiting = False
         self._continue_to_velocity_after_analysis = True
         self._set_ridge_extraction_mode(RidgeExtractionMode.AUTOMATIC)
         self._pending_analysis_source = AnalysisResultSource.AUTOMATIC
         self._pending_navigation_tab = 3
         started = self._analysis_adapter.start(request)
         if not started:
+            self._continue_to_velocity_after_analysis = False
             self._pending_navigation_tab = None
             self._set_analysis_status(self.tr("自动分析已在运行。"), alert=True)
         return started
@@ -4134,6 +4119,7 @@ class MainWindow(QMainWindow):
             )
         if not accepted:
             self._pending_navigation_tab = None
+            self._continue_to_velocity_after_analysis = False
             self._live_stft_recompute = False
             self._set_analysis_status(
                 self.tr("分析期间参数已变化；已忽略迟到结果。")
@@ -4202,6 +4188,10 @@ class MainWindow(QMainWindow):
         if self._continue_to_velocity_after_analysis:
             self._continue_to_velocity_after_analysis = False
             self.select_workflow_step(2)
+            self.science_tabs.setCurrentWidget(self.velocity_view)
+            channel = self.velocity_view.channel_combo.currentData()
+            if isinstance(channel, str) and self.velocity_view.result_source != "automatic":
+                self.velocity_view.select_result_target("automatic", channel)
 
     def _finish_stft_presentation(self) -> None:
         configuration = self._session.run_configuration
@@ -4284,8 +4274,6 @@ class MainWindow(QMainWindow):
         self._pending_candidate_detection = False
         self._continue_to_velocity_after_analysis = False
         self._live_stft_recompute = False
-        if self._pending_analysis_source is AnalysisResultSource.SPECTROGRAM:
-            self._quick_analysis_waiting = False
         expected_generation = (
             self._session.guided_generation_id
             if self._pending_analysis_source is AnalysisResultSource.GUIDED
@@ -4483,7 +4471,9 @@ class MainWindow(QMainWindow):
 
     def _sync_review_preview(self) -> None:
         """Make the review step's velocity view match its exact export target."""
-        self.velocity_view.set_export_preview_mode(True)
+        self.velocity_view.set_export_preview_mode(
+            True, include_pre_event=self.export_include_pre_event_check.isChecked(),
+        )
         mode = self._selected_export_mode()
         channel_name = self.export_channel_combo.currentData()
         available = self._exportable_result_sets().get(mode, {}) if mode is not None else {}
@@ -4910,9 +4900,9 @@ class MainWindow(QMainWindow):
         self.action_automatic.setToolTip(run_tooltip)
         self.action_quick_analysis.setEnabled(not busy)
         self.action_quick_analysis.setToolTip(
-            run_tooltip
-            if loaded
-            else self.tr("打开数据后计算 STFT，并停在脊线搜索区域确认。")
+            self.tr("运行自动分析并打开速度曲线。")
+            if can_run or not loaded
+            else run_tooltip
         )
         self.action_full_automatic.setEnabled(can_run)
         self.action_full_automatic.setToolTip(run_tooltip)
@@ -5042,7 +5032,8 @@ class MainWindow(QMainWindow):
 
     def _show_workflow_page(self, row: int) -> None:
         self.parameter_stack.setCurrentIndex(row)
-        self.velocity_view.set_export_preview_mode(row == 3)
+        if row != 3:
+            self.velocity_view.set_export_preview_mode(False)
         if row == 0:
             self.science_tabs.setCurrentWidget(self.raw_signal_view)
         elif row == 1:

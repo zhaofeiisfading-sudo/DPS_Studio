@@ -23,11 +23,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dps_studio.core.export import ExportTimeOrigin
+from dps_studio.core.export import (
+    DisplayVelocityCurveResult,
+    ExportTimeOrigin,
+    build_display_velocity_curve,
+)
 from dps_studio.core.quality import SignalState, estimate_dolan_velocity_uncertainty
 from dps_studio.core.ridge import ManualFrequencyRegion, RidgeSearchConstraint
 from dps_studio.core.time_frequency import STFTResult
-from dps_studio.core.workflow import PRE_EVENT_DISPLAY_ORIGIN, ChannelAnalysis
+from dps_studio.core.workflow import ChannelAnalysis
 from dps_studio.gui.display_preferences import (
     DEFAULT_SPECTROGRAM_COLORMAP,
     normalize_spectrogram_colormap,
@@ -129,46 +133,6 @@ def finite_velocity_xy_view_range(
     if y_bounds is None:  # pragma: no cover - finite_y is non-empty by construction.
         return None
     return (x_min, x_max), y_bounds
-
-
-def display_velocity_connector_points(
-    analysis: ChannelAnalysis,
-) -> tuple[FloatArray, FloatArray] | None:
-    """Return a pre-event-to-first-continuous display-only connector.
-
-    No NaN is filled and no intermediate sample is synthesized for scientific
-    data; this only joins two already available display endpoints.
-    """
-    reference_s = analysis.signal_detection_result.manual_event_reference_time_s
-    if reference_s is None:
-        return None
-    time_s = analysis.stft_result.time_s
-    display_velocity = analysis.display_velocity_m_s
-    continuous_velocity = analysis.continuous_corrected_velocity_m_s
-    platform_indices = np.flatnonzero(
-        (time_s < reference_s) & np.isfinite(display_velocity)
-    )
-    continuous_indices = np.flatnonzero(
-        (time_s >= reference_s) & np.isfinite(continuous_velocity)
-    )
-    if platform_indices.size == 0 or continuous_indices.size == 0:
-        return None
-    platform_index = int(platform_indices[-1])
-    continuous_index = int(continuous_indices[0])
-    return (
-        np.asarray(
-            [reference_s, time_s[continuous_index]],
-            dtype=np.float64,
-        )
-        * 1.0e6,
-        np.asarray(
-            [
-                display_velocity[platform_index],
-                continuous_velocity[continuous_index],
-            ],
-            dtype=np.float64,
-        ),
-    )
 
 
 def _fit_analysis_x(plot_widget: Any, analysis: ChannelAnalysis) -> None:
@@ -1397,7 +1361,7 @@ class _KinematicView(_ResultSourceView):
         self.diagnostic_velocity_check.setObjectName("diagnosticVelocityCheck")
         self.diagnostic_velocity_check.setChecked(False)
         self.diagnostic_velocity_check.setToolTip(
-            self.tr("显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。")
+            self.tr("叠加正式表观速度和修正速度；主曲线与 velocity_display.csv 一致。")
         )
         self.diagnostic_velocity_check.toggled.connect(self._rerender)
         # Compatibility alias for existing integrations.
@@ -1423,17 +1387,30 @@ class _KinematicView(_ResultSourceView):
         self.apparent_curve: Any | None = None
         self.corrected_curve: Any | None = None
         # A refresh replaces the analysis mapping before it redraws the old curve.
-        self._display_velocity_origins: tuple[str, ...] = ()
+        self._bundle_display: DisplayVelocityCurveResult | None = None
+        self._pre_event_display_enabled = True
+        self._pre_event_display_velocity_m_s = 0.0
+        self._preview_include_pre_event = True
         self.display_curve: Any | None = None
-        self.display_connector: Any | None = None
         self.event_reference_line: Any | None = None
         self._time_origin = ExportTimeOrigin.EVENT
         self.source_notice.setObjectName("velocityResultSourceNotice")
         self.root_layout.addWidget(self.source_notice)
 
-    def set_export_preview_mode(self, enabled: bool) -> None:
+    def set_display_options(self, *, pre_event_enabled: bool, pre_event_velocity_m_s: float) -> None:
+        """Set presentation options for the next result render."""
+        self._pre_event_display_enabled = pre_event_enabled
+        self._pre_event_display_velocity_m_s = pre_event_velocity_m_s
+
+    def set_export_preview_mode(
+        self, enabled: bool, *, include_pre_event: bool = True,
+    ) -> None:
         """Keep the final plot visible and de-emphasize diagnostics in review."""
+        preview_changed = self._preview_include_pre_event != include_pre_event
+        self._preview_include_pre_event = include_pre_event
         if enabled == self._export_preview_mode:
+            if enabled and preview_changed:
+                self._rerender(False)
             return
         self._export_preview_mode = enabled
         if enabled:
@@ -1443,17 +1420,18 @@ class _KinematicView(_ResultSourceView):
             self.diagnostic_velocity_check.setChecked(False)
             self.diagnostic_velocity_check.setEnabled(False)
             self.diagnostic_velocity_check.setToolTip(
-                self.tr("复核页显示与两列简表相同的最终速度数组。")
+                self.tr("复核页显示 velocity_display.csv 的速度曲线。")
             )
             band_check = getattr(self, "uncertainty_band_check", None)
             if band_check is not None:
                 self._uncertainty_band_before_export_preview = band_check.isChecked()
                 band_check.setChecked(False)
                 band_check.setEnabled(False)
+            self._rerender(False)
             return
         self.diagnostic_velocity_check.setEnabled(True)
         self.diagnostic_velocity_check.setToolTip(
-            self.tr("显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。")
+            self.tr("叠加正式表观速度和修正速度；主曲线与 velocity_display.csv 一致。")
         )
         self.diagnostic_velocity_check.setChecked(
             self._display_velocity_before_export_preview
@@ -1462,6 +1440,7 @@ class _KinematicView(_ResultSourceView):
         if band_check is not None:
             band_check.setEnabled(True)
             band_check.setChecked(self._uncertainty_band_before_export_preview)
+        self._rerender(False)
 
     def set_analyses(
         self,
@@ -1531,7 +1510,7 @@ class _KinematicView(_ResultSourceView):
         self.source_notice.hide()
         (x_min, x_max), (y_min, y_max) = self.plot_widget.plotItem.vb.viewRange()
         x_bounds = (x_min, x_max)
-        previous_platform = None if fit_view else self._pre_event_platform_level(x_bounds)
+        previous_platform = None if fit_view else self._pre_event_platform(x_bounds)
         self.plot_widget.clear()
         self.hud.reinstall()
         add_plot_legend(self.plot_widget)
@@ -1557,35 +1536,41 @@ class _KinematicView(_ResultSourceView):
             self.plot_widget.autoRange()
             self._fit_current_view(analysis)
         else:
-            platform = self._pre_event_platform_level(x_bounds)
+            platform = self._pre_event_platform(x_bounds)
             if platform is not None and platform != previous_platform:
-                span = max(y_max, platform) - min(y_min, platform)
+                level = platform[0]
+                span = max(y_max, level) - min(y_min, level)
                 padding = span * _VELOCITY_Y_PADDING_FRACTION
-                y_min = min(y_min, platform - padding)
-                y_max = max(y_max, platform + padding)
+                y_min = min(y_min, level - padding)
+                y_max = max(y_max, level + padding)
             self.plot_widget.setXRange(*x_bounds, padding=0.0)
             self.plot_widget.setYRange(y_min, y_max, padding=0.0)
 
-    def _pre_event_platform_level(self, x_bounds: tuple[float, float]) -> float | None:
+    def _pre_event_platform(self, x_bounds: tuple[float, float]) -> tuple[float, float, str] | None:
         curve = self.display_curve
-        if curve is None or not curve.isVisible():
+        display = self._bundle_display
+        if display is None or curve is None or not curve.isVisible():
             return None
-        # Origins index the input samples, including when the plot downsamples for display.
         time_us, velocity_m_s = curve.xData, curve.yData
         if time_us is None or velocity_m_s is None:
             return None
-        in_view = (time_us >= x_bounds[0]) & (time_us <= x_bounds[1])
-        platform = np.asarray(self._display_velocity_origins) == PRE_EVENT_DISPLAY_ORIGIN
-        levels = velocity_m_s[platform & in_view & np.isfinite(velocity_m_s)]
-        return float(levels[0]) if levels.size else None
+        for start, end in display.pre_event_intervals:
+            if time_us[start] <= x_bounds[1] and time_us[end] >= x_bounds[0]:
+                return float(velocity_m_s[start]), float(time_us[end]), display.pre_event_source
+        return None
 
     def _plot_quantity(self, analysis: ChannelAnalysis, time_us: FloatArray) -> None:
-        reference_s = analysis.signal_detection_result.manual_event_reference_time_s
-        event_relative = self._time_origin is ExportTimeOrigin.EVENT and reference_s is not None
-        self._display_velocity_origins = analysis.velocity_origins
+        display = build_display_velocity_curve(
+            analysis,
+            pre_event_display_enabled=self._pre_event_display_enabled and (
+                not self._export_preview_mode or self._preview_include_pre_event
+            ),
+            pre_event_display_velocity_m_s=self._pre_event_display_velocity_m_s,
+        )
+        self._bundle_display = display
         self.display_curve = self.plot_widget.plot(
             time_us,
-            analysis.plot_velocity_m_s,
+            display.values,
             pen=pg.mkPen("#6C5CE7", width=2.2),
             connect="finite",
             name=self.tr("最终速度"),
@@ -1593,7 +1578,6 @@ class _KinematicView(_ResultSourceView):
         self.apparent_curve = None
         self.corrected_curve = None
         self.formal_curve = None
-        self.display_connector = None
         self.event_reference_line = None
         if self.diagnostic_velocity_check.isChecked():
             self.apparent_curve = self.plot_widget.plot(
@@ -1611,23 +1595,6 @@ class _KinematicView(_ResultSourceView):
                 name=self.tr("诊断：formal 修正速度"),
             )
             self.formal_curve = self.corrected_curve
-        connector = display_velocity_connector_points(analysis)
-        if connector is not None:
-            connector_time_us, connector_velocity_m_s = connector
-            if event_relative:
-                assert reference_s is not None
-                connector_time_us = connector_time_us - reference_s * 1.0e6
-            self.display_connector = self.plot_widget.plot(
-                connector_time_us,
-                connector_velocity_m_s,
-                pen=pg.mkPen(
-                    "#6C5CE7",
-                    width=1.0,
-                    style=pg.QtCore.Qt.DashLine,
-                ),
-                connect="all",
-            )
-            self.display_connector.setToolTip(self.tr("最终速度"))
 
     def _fit_current_view(self, analysis: ChannelAnalysis) -> None:
         x_bounds = self._analysis_view_range_us(analysis)
@@ -1687,9 +1654,8 @@ class _KinematicView(_ResultSourceView):
         self.formal_curve = None
         self.apparent_curve = None
         self.corrected_curve = None
-        self._display_velocity_origins = ()
+        self._bundle_display = None
         self.display_curve = None
-        self.display_connector = None
         self.event_reference_line = None
         self._uncertainty_band_items = []
 
@@ -1985,7 +1951,6 @@ class QualitySummaryWidget(QWidget):
 
 __all__ = [
     "ComparisonView",
-    "display_velocity_connector_points",
     "QualitySummaryWidget",
     "RidgeView",
     "SpectrogramView",

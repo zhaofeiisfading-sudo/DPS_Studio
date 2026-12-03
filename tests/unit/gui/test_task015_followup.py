@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.export import ResultAnalysisMode
 from dps_studio.core.io import WHITESPACE_DELIMITER, SignalColumnError
 from dps_studio.core.ridge import RidgeCorridorConstraint
@@ -444,9 +445,9 @@ def test_review_step_export_target_drives_velocity_preview_and_clears_missing_gu
             _, display_y = window.velocity_view.display_curve.getData()
             np.testing.assert_array_equal(
                 display_y,
-                window.analysis_session.channel_analyses[
-                    channel_name
-                ].display_velocity_m_s,
+                build_display_velocity_curve(
+                    window.analysis_session.channel_analyses[channel_name],
+                ).values,
             )
 
         guided_index = window.export_mode_combo.findData(

@@ -17,6 +17,7 @@ from PySide6.QtCore import QEventLoop, QSettings, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from dps_studio import __version__
+from dps_studio.core.export import build_display_velocity_curve
 from dps_studio.core.physics.window_presets import WindowPresetRepository, is_builtin_window
 from dps_studio.core.workflow.acceleration import channel_acceleration
 from dps_studio.core.workflow.models import ChannelAnalysis
@@ -166,12 +167,24 @@ def _exercise(window: MainWindow, source: Path, destination: Path) -> dict[str, 
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
     timer.start(30000)
-    assert window.run_automatic_analysis()
+    window.action_quick_analysis.trigger()
     loop.exec()
     timer.stop()
     assert not failures and not window._analysis_adapter.busy, failures
-    window.select_workflow_step(2)
-    window.science_tabs.setCurrentWidget(window.velocity_view)
+    assert window.workflow_navigation.currentRow() == 2
+    assert window.science_tabs.currentWidget() is window.velocity_view
+    displayed_channel = window.velocity_view.channel_combo.currentData()
+    assert window.velocity_view.display_curve is not None
+    config = window.analysis_session.run_configuration
+    assert config is not None
+    np.testing.assert_array_equal(
+        window.velocity_view.display_curve.getData()[1],
+        build_display_velocity_curve(
+            window.analysis_session.channel_analyses[displayed_channel],
+            pre_event_display_enabled=config.enable_pre_event_display,
+            pre_event_display_velocity_m_s=config.pre_event_display_velocity_m_s,
+        ).values,
+    )
     QApplication.processEvents()
     assert window.grab().save(str(destination / "velocity.png"))
     view = window.acceleration_view

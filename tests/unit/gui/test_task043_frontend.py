@@ -21,7 +21,6 @@ from dps_studio.gui.data_controller import (
     SignalLoadRequest,
 )
 from dps_studio.gui.main_window import MainWindow
-from dps_studio.gui.styles import ACCENT, APPLICATION_STYLE_SHEET
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -277,14 +276,6 @@ def test_valid_state_banners_and_status_prose_stay_hidden(
 def test_primary_and_active_step_use_deep_navy_tactile_chrome(
     qapp: QApplication, tmp_path: Path
 ) -> None:
-    sheet = APPLICATION_STYLE_SHEET
-    assert "#18181B" not in sheet.upper()
-    assert ACCENT == "#1E4E8C"
-    assert "stop:0 #28528C, stop:0.55 #1E4275, stop:1 #16335E" in sheet
-    assert "stop:0 #28528C, stop:1 #183763" in sheet
-    assert "stop:0 #FFFFFF, stop:0.55 #F2F5F8, stop:1 #DFE5EE" in sheet
-    assert "QToolBar#mainToolbar QToolButton:enabled" in sheet
-    assert "background: #E6EAEF" in sheet
     window = _window(qapp, tmp_path)
     try:
         for button in (

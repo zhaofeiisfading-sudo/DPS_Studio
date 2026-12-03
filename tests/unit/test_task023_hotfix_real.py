@@ -140,13 +140,11 @@ def test_real_default_and_active_platform(filename: str, column: int, frames: in
             np.testing.assert_array_equal(active.continuous_corrected_velocity_m_s, original.plot_velocity_m_s)
             np.testing.assert_array_equal(active.plot_velocity_m_s, np.where(before, 0.0, original.plot_velocity_m_s))
             curve = view.display_curve
-            np.testing.assert_array_equal(curve.yData, active.plot_velocity_m_s)
+            np.testing.assert_array_equal(curve.yData, build_display_velocity_curve(active).values)
             pen = curve.opts["pen"]
             assert pen.color().name().upper() == "#6C5CE7"
             assert pen.widthF() == pytest.approx(2.2) and pen.style() == Qt.PenStyle.SolidLine
             assert curve.opts["connect"] == "finite"
-            if view.display_connector is not None:
-                assert view.display_connector.opts["pen"].color() == pen.color()
             x_range, y_range = view.plot_widget.viewRange()
             assert x_range == pytest.approx(x_bounds)
             assert y_range == pytest.approx([-37.5, 500.0])

@@ -348,6 +348,6 @@ def test_quick_analysis_keeps_toolbar_alignment(window: MainWindow) -> None:
     buttons = [toolbar.widgetForAction(action) for action in (
         window.action_open_data, window.action_quick_analysis, window.action_export,
     )]
-    assert toolbar.iconSize() == QSize(20, 20)
+    assert toolbar.iconSize() == QSize(15, 15)
     assert all(button.isVisible() for button in buttons)
     assert len({(button.geometry().y(), button.height()) for button in buttons}) == 1
