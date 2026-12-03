@@ -74,7 +74,6 @@ analysis = Analysis(
         "dps_studio.core.preprocessing",
         "dps_studio.core.quality.uncertainty",
         "dps_studio.gui.batch_dialog",
-        "dps_studio.gui.overview_view",
     ],
     hookspath=[],
     hooksconfig={},

@@ -53,7 +53,7 @@ def _run_auto(window: MainWindow) -> None:
     loop.exec()
 
 
-def test_gui_preprocessing_overview_uncertainty_config_io_and_stale_banner(
+def test_gui_preprocessing_uncertainty_config_io_and_stale_banner(
     qapp: QApplication,
     tmp_path: Path,
 ) -> None:
@@ -65,10 +65,12 @@ def test_gui_preprocessing_overview_uncertainty_config_io_and_stale_banner(
     window.show()
     qapp.processEvents()
     try:
-        # Overview plots must never swallow drag-and-drop.
-        for plot_widget in window.overview_view.plot_widgets:
-            assert not plot_widget.acceptDrops()
-            assert not plot_widget.viewport().acceptDrops()
+        # The removed four-view tab must not come back; no plot swallows drag-and-drop.
+        assert not hasattr(window, "overview_view")
+        assert window.science_tabs.count() == 6
+        for view in (window.spectrogram_view, window.ridge_view, window.velocity_view):
+            assert not view.plot_widget.acceptDrops()
+            assert not view.plot_widget.viewport().acceptDrops()
 
         _load_one_file(window, csv_path)
         assert not window.stale_result_banner.isVisible()
@@ -99,9 +101,9 @@ def test_gui_preprocessing_overview_uncertainty_config_io_and_stale_banner(
         window.import_parameter_config_from_path(toml_cfg)
         assert window.analysis_session.run_configuration.preprocessing_config.filter_type is PreprocessFilterType.HIGHPASS
 
-        # Run full automatic analysis -> OverviewQuadView + Velocity uncertainty band + stale banner lifecycle
+        # Run full automatic analysis -> Velocity uncertainty band + stale banner lifecycle
         _run_auto(window)
-        assert window.science_tabs.isTabEnabled(window.science_tabs.indexOf(window.overview_view))
+        assert window.science_tabs.isTabEnabled(window.science_tabs.indexOf(window.velocity_view))
         assert not window.stale_result_banner.isVisible()
 
         # Toggle Dolan +-1 sigma uncertainty band on VelocityView

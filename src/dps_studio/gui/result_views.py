@@ -33,9 +33,13 @@ from dps_studio.gui.display_preferences import (
     normalize_spectrogram_colormap,
     spectrogram_colormap,
 )
-from dps_studio.gui.icons import vector_icon
 from dps_studio.gui.plot_chrome import (
-    PlotActionButton, PlotCrosshairHud, PlotSelector, add_plot_toolbar, style_plot_widget,
+    PlotActionButton,
+    PlotCrosshairHud,
+    PlotSelector,
+    add_plot_legend,
+    add_plot_toolbar,
+    style_plot_widget,
 )
 from dps_studio.gui.ridge_corridor import (
     RidgeCorridorController,
@@ -747,12 +751,15 @@ class SpectrogramView(_ChannelView):
             insert_in=self.plot_widget.plotItem,
         )
         self.root_layout.addWidget(self.plot_widget, 1)
+        # The display definition lives in the color-bar tooltip; this hidden
+        # label is kept only as a compatibility attribute and never takes height.
         self.definition_label = QLabel(
             self.tr("显示定义：20 log10(|STFT| / 通道全局最大值)，不是正式 SNR。")
         )
         self.definition_label.setProperty("role", "plotFooter")
         self.definition_label.setObjectName("spectrogramDefinitionLabel")
         self.definition_label.setWordWrap(True)
+        self.definition_label.hide()
         self.root_layout.addWidget(self.definition_label)
         self.current_image_db: FloatArray | None = None
         self._corridors: Mapping[str, RidgeSearchConstraint] = {}
@@ -919,19 +926,240 @@ class SpectrogramView(_ChannelView):
         self._search_time_grid_s = None
 
 
-class RidgeView(_ChannelView):
+class _ResultSourceView(_ChannelView):
+    """Explicit automatic/guided switching that keeps every loaded channel listed.
+
+    Switching channels falls back to the other result source only when the
+    selected source has no result for that channel and the other one does.
+    Export previews and cross-view synchronization use ``select_result_target``
+    without fallback, so the displayed source always matches the request.
+    """
+
+    result_source_selected = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._automatic_analyses: Mapping[str, ChannelAnalysis] = {}
+        self._guided_analyses: Mapping[str, ChannelAnalysis] = {}
+        self._available_channel_names: tuple[str, ...] = ()
+        self.source_notice = QLabel()
+        self.source_notice.setProperty("role", "plotNotice")
+        self.source_notice.setWordWrap(True)
+        self.source_notice.hide()
+
+    def _add_result_source_selector(self, object_name: str) -> None:
+        self.controls_layout.addWidget(QLabel(self.tr("结果来源")))
+        self.result_source_combo = PlotSelector(
+            {"automatic": self.tr("自动"), "guided": self.tr("人工范围")}
+        )
+        self.result_source_combo.setAccessibleName(self.tr("结果来源"))
+        self.result_source_combo.setObjectName(object_name)
+        self.result_source_combo.currentIndexChanged.connect(
+            self._result_source_changed
+        )
+        self.result_source_combo.activated.connect(self._result_source_activated)
+        self.controls_layout.addWidget(self.result_source_combo)
+
+    @property
+    def result_source(self) -> str:
+        source = self.result_source_combo.currentData()
+        return source if isinstance(source, str) else "automatic"
+
+    @property
+    def available_channel_names(self) -> tuple[str, ...]:
+        return self._available_channel_names
+
+    def has_result(self, result_source: str, channel_name: str) -> bool:
+        """Return whether one source currently holds a result for a channel."""
+        return channel_name in self._source_analyses(result_source)
+
+    def select_result_target(self, result_source: str, channel_name: str) -> bool:
+        """Show exactly one source/channel pair without any source fallback."""
+        source_index = self.result_source_combo.findData(result_source)
+        if source_index < 0:
+            self._clear_plot()
+            self.source_notice.setText(
+                self.tr("当前没有{source}。").format(
+                    source=self._source_name(result_source)
+                )
+            )
+            self.source_notice.show()
+            return False
+        source_blocker = QSignalBlocker(self.result_source_combo)
+        self.result_source_combo.setCurrentIndex(source_index)
+        del source_blocker
+        if channel_name not in self._available_channel_names:
+            self._apply_result_source(
+                relative_db_floor=self._floor_db,
+                fit_view=True,
+                allow_fallback=False,
+            )
+            self._clear_plot()
+            self.source_notice.setText(
+                self.tr("当前预览中没有通道：{channel}").format(channel=channel_name)
+            )
+            self.source_notice.show()
+            return False
+        self._apply_result_source(
+            relative_db_floor=self._floor_db,
+            fit_view=True,
+            preferred_channel=channel_name,
+            allow_fallback=False,
+        )
+        return channel_name in self._analyses
+
+    def clear_results(self) -> None:
+        self._automatic_analyses = {}
+        self._guided_analyses = {}
+        self._available_channel_names = ()
+        blocker = QSignalBlocker(self.result_source_combo)
+        self.result_source_combo.clear()
+        del blocker
+        self.source_notice.clear()
+        self.source_notice.hide()
+        super().clear_results()
+
+    def _source_name(self, source: str) -> str:
+        return self.tr("人工范围结果") if source == "guided" else self.tr("自动结果")
+
+    def _source_analyses(self, source: str) -> Mapping[str, ChannelAnalysis]:
+        return self._guided_analyses if source == "guided" else self._automatic_analyses
+
+    def _install_result_sets(
+        self,
+        automatic_analyses: Mapping[str, ChannelAnalysis],
+        guided_analyses: Mapping[str, ChannelAnalysis],
+        available_channel_names: tuple[str, ...] | None,
+    ) -> None:
+        previous = self.result_source
+        self._automatic_analyses = automatic_analyses
+        self._guided_analyses = guided_analyses
+        self._available_channel_names = (
+            tuple(available_channel_names)
+            if available_channel_names is not None
+            else tuple(dict.fromkeys((*automatic_analyses, *guided_analyses)))
+        )
+        blocker = QSignalBlocker(self.result_source_combo)
+        self.result_source_combo.clear()
+        if automatic_analyses:
+            self.result_source_combo.addItem(self.tr("自动结果"), "automatic")
+        if guided_analyses:
+            self.result_source_combo.addItem(self.tr("人工范围结果"), "guided")
+        index = self.result_source_combo.findData(previous)
+        self.result_source_combo.setCurrentIndex(max(index, 0))
+        del blocker
+
+    def _fallback_source(self, channel_name: str) -> str | None:
+        """Return the other source only when it alone holds this channel."""
+        current = self.result_source
+        if channel_name in self._source_analyses(current):
+            return None
+        other = "automatic" if current == "guided" else "guided"
+        if (
+            channel_name in self._source_analyses(other)
+            and self.result_source_combo.findData(other) >= 0
+        ):
+            return other
+        return None
+
+    def _apply_result_source(
+        self,
+        *,
+        relative_db_floor: float,
+        fit_view: bool,
+        preferred_channel: str | None = None,
+        allow_fallback: bool = True,
+    ) -> None:
+        """List every loaded channel and show the requested one."""
+        self._floor_db = float(relative_db_floor)
+        requested = (
+            self.channel_combo.currentData()
+            if preferred_channel is None
+            else preferred_channel
+        )
+        blocker = QSignalBlocker(self.channel_combo)
+        self.channel_combo.clear()
+        for channel_name in self._available_channel_names:
+            self.channel_combo.addItem(channel_name, channel_name)
+        self.channel_combo.setCurrentIndex(max(self.channel_combo.findData(requested), 0))
+        self.channel_combo.setEnabled(bool(self._available_channel_names))
+        del blocker
+        current = self.channel_combo.currentData()
+        if isinstance(current, str):
+            self._show_channel(current, fit_view=fit_view, allow_fallback=allow_fallback)
+            return
+        self._analyses = self._source_analyses(self.result_source)
+        self.source_notice.clear()
+        self.source_notice.hide()
+        self._clear_plot()
+
+    def _show_channel(
+        self,
+        channel_name: str,
+        *,
+        fit_view: bool,
+        allow_fallback: bool,
+    ) -> None:
+        if allow_fallback:
+            fallback = self._fallback_source(channel_name)
+            if fallback is not None:
+                blocker = QSignalBlocker(self.result_source_combo)
+                self.result_source_combo.setCurrentIndex(
+                    self.result_source_combo.findData(fallback)
+                )
+                del blocker
+        self._analyses = self._source_analyses(self.result_source)
+        if channel_name in self._analyses:
+            self.source_notice.clear()
+            self.source_notice.hide()
+            self._render_channel(channel_name, fit_view=fit_view)
+            self.channel_selection_changed.emit(channel_name)
+        else:
+            self._render_missing_channel(channel_name)
+
+    def _result_source_changed(self, _index: int) -> None:
+        """Keep an explicit source choice and show a channel that has it."""
+        analyses = self._source_analyses(self.result_source)
+        current = self.channel_combo.currentData()
+        preferred = current if isinstance(current, str) else None
+        if analyses and (preferred is None or preferred not in analyses):
+            preferred = next(
+                (name for name in self._available_channel_names if name in analyses),
+                next(iter(analyses)),
+            )
+        self._apply_result_source(
+            relative_db_floor=self._floor_db,
+            fit_view=True,
+            preferred_channel=preferred,
+            allow_fallback=False,
+        )
+
+    def _result_source_activated(self, _index: int) -> None:
+        self.result_source_selected.emit(self.result_source)
+
+    def _channel_changed(self, _index: int) -> None:
+        channel_name = self.channel_combo.currentData()
+        if isinstance(channel_name, str):
+            self._show_channel(channel_name, fit_view=True, allow_fallback=True)
+
+    def _render_missing_channel(self, channel_name: str) -> None:
+        """Explain an absent source/channel pair without hiding the channel."""
+        self.source_notice.setText(
+            self.tr("当前通道尚无{source}：{channel}").format(
+                source=self._source_name(self.result_source),
+                channel=channel_name,
+            )
+        )
+        self.source_notice.show()
+        self._clear_plot()
+
+
+class RidgeView(_ResultSourceView):
     """Overlay candidate, refined, and formal quality-gated ridge arrays."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.controls_layout.addWidget(QLabel(self.tr("结果来源")))
-        self.result_source_combo = PlotSelector({"automatic": self.tr("自动"), "guided": self.tr("人工范围")})
-        self.result_source_combo.setAccessibleName(self.tr("结果来源"))
-        self.result_source_combo.setObjectName("ridgeResultSourceSelector")
-        self.result_source_combo.currentIndexChanged.connect(
-            self._result_source_changed
-        )
-        self.controls_layout.addWidget(self.result_source_combo)
+        self._add_result_source_selector("ridgeResultSourceSelector")
         self.add_spectral_view_controls()
         self.plot_widget = pg.PlotWidget(background="w")
         self.plot_widget.setObjectName("ridgePlot")
@@ -939,6 +1167,8 @@ class RidgeView(_ChannelView):
         self.plot_widget.setLabel("left", self.tr("频率"), units="GHz")
         self._attach_hud("f", "GHz")
         self.root_layout.addWidget(self.plot_widget, 1)
+        self.source_notice.setObjectName("ridgeResultSourceNotice")
+        self.root_layout.addWidget(self.source_notice)
         self.quality_label = QLabel(self.tr("尚无质量状态。"))
         self.quality_label.setProperty("role", "plotFooter")
         self.quality_label.setObjectName("ridgeQualitySummary")
@@ -949,15 +1179,8 @@ class RidgeView(_ChannelView):
         self.candidate_curve: Any | None = None
         self.refined_curve: Any | None = None
         self.formal_curve: Any | None = None
-        self._automatic_analyses: Mapping[str, ChannelAnalysis] = {}
-        self._guided_analyses: Mapping[str, ChannelAnalysis] = {}
         self._corridors: Mapping[str, RidgeSearchConstraint] = {}
         self._corridor_items: tuple[Any, Any, Any] | None = None
-
-    @property
-    def result_source(self) -> str:
-        source = self.result_source_combo.currentData()
-        return source if isinstance(source, str) else "automatic"
 
     def set_analyses(
         self,
@@ -981,53 +1204,40 @@ class RidgeView(_ChannelView):
         corridors: Mapping[str, RidgeSearchConstraint],
         relative_db_floor: float,
         fit_view: bool = True,
+        available_channel_names: tuple[str, ...] | None = None,
     ) -> None:
         """Install independent automatic/guided results with explicit switching."""
-        previous = self.result_source
-        self._automatic_analyses = automatic_analyses
-        self._guided_analyses = guided_analyses
         self._corridors = corridors
-        blocker = QSignalBlocker(self.result_source_combo)
-        self.result_source_combo.clear()
-        if automatic_analyses:
-            self.result_source_combo.addItem(self.tr("自动结果"), "automatic")
-        if guided_analyses:
-            self.result_source_combo.addItem(self.tr("人工范围结果"), "guided")
-        index = self.result_source_combo.findData(previous)
-        self.result_source_combo.setCurrentIndex(max(index, 0))
-        del blocker
+        self._install_result_sets(
+            automatic_analyses,
+            guided_analyses,
+            available_channel_names,
+        )
         self._apply_result_source(
             relative_db_floor=relative_db_floor,
             fit_view=fit_view,
         )
 
     def clear_results(self) -> None:
-        self._automatic_analyses = {}
-        self._guided_analyses = {}
         self._corridors = {}
-        self.result_source_combo.clear()
         super().clear_results()
-
-    def _result_source_changed(self, _index: int) -> None:
-        self._apply_result_source(relative_db_floor=self._floor_db, fit_view=True)
 
     def _apply_result_source(
         self,
         *,
         relative_db_floor: float,
         fit_view: bool,
+        preferred_channel: str | None = None,
+        allow_fallback: bool = True,
     ) -> None:
         previous_range = self.plot_widget.plotItem.vb.viewRange()
-        analyses = (
-            self._guided_analyses
-            if self.result_source == "guided"
-            else self._automatic_analyses
-        )
-        super().set_analyses(
-            analyses,
+        super()._apply_result_source(
             relative_db_floor=relative_db_floor,
+            fit_view=fit_view,
+            preferred_channel=preferred_channel,
+            allow_fallback=allow_fallback,
         )
-        if analyses and not fit_view:
+        if self._analyses and not fit_view:
             self.plot_widget.setXRange(*previous_range[0], padding=0.0)
             self.plot_widget.setYRange(*previous_range[1], padding=0.0)
 
@@ -1039,12 +1249,46 @@ class RidgeView(_ChannelView):
                 spectrogram_colormap(self.current_colormap_name)
             )
 
+    def _quality_summary(self, analysis: ChannelAnalysis) -> tuple[str, str]:
+        """Return one readable metric line and the full per-state breakdown."""
+        states = analysis.signal_detection_result.signal_states
+        in_window = np.fromiter(
+            (state is not SignalState.OUTSIDE_ANALYSIS_WINDOW for state in states),
+            dtype=np.bool_,
+            count=len(states),
+        )
+        measured = sum(1 for state in states if state is SignalState.MEASURED)
+        total = int(np.count_nonzero(in_window))
+        working = np.isfinite(np.asarray(analysis.working_frequency_hz, dtype=np.float64))
+        if working.shape == in_window.shape:
+            covered = int(np.count_nonzero(working & in_window))
+        else:  # pragma: no cover - both arrays are per STFT frame by contract.
+            covered = int(np.count_nonzero(working))
+        if total == 0:
+            text = self.tr("分析范围内没有时间帧。")
+        else:
+            text = self.tr(
+                "正式可信帧 {measured} / {total} ({ratio:.1f}%) · 工作脊线覆盖 {coverage:.1f}%"
+            ).format(
+                measured=measured,
+                total=total,
+                ratio=100.0 * measured / total,
+                coverage=100.0 * covered / total,
+            )
+        state_counts = Counter(state.name for state in states)
+        working_counts = Counter(source.name for source in analysis.working_source)
+        detail = self.tr("逐帧质量状态：{summary}\n工作点来源：{working}").format(
+            summary=", ".join(f"{name}={count}" for name, count in state_counts.items()),
+            working=", ".join(f"{name}={count}" for name, count in working_counts.items()),
+        )
+        return text, detail
+
     def _render_channel(self, channel_name: str, *, fit_view: bool) -> None:
         analysis = self._analyses[channel_name]
         self.dispose_search_region_interactions()
         self.plot_widget.clear()
         self.hud.reinstall()
-        self.plot_widget.addLegend(offset=(12, 12))
+        add_plot_legend(self.plot_widget)
         self.image_item = pg.ImageItem(axisOrder="row-major")
         self.image_item.setColorMap(
             spectrogram_colormap(self.current_colormap_name)
@@ -1097,20 +1341,9 @@ class RidgeView(_ChannelView):
             connect="finite",
             name=self.tr("正式可信脊线"),
         )
-        counts = Counter(
-            state.name for state in analysis.signal_detection_result.signal_states
-        )
-        summary = ", ".join(f"{name}={count}" for name, count in counts.items())
-        working_counts = Counter(source.name for source in analysis.working_source)
-        working_summary = ", ".join(
-            f"{name}={count}" for name, count in working_counts.items()
-        )
-        self.quality_label.setText(
-            self.tr("逐帧质量状态：{summary}；工作点来源：{working}").format(
-                summary=summary,
-                working=working_summary,
-            )
-        )
+        summary, detail = self._quality_summary(analysis)
+        self.quality_label.setText(summary)
+        self.quality_label.setToolTip(detail)
         if fit_view:
             self.plot_widget.autoRange()
             self._fit_current_view(analysis)
@@ -1120,6 +1353,7 @@ class RidgeView(_ChannelView):
         self.plot_widget.clear()
         self.hud.reinstall()
         self.quality_label.setText(self.tr("尚无质量状态。"))
+        self.quality_label.setToolTip("")
         self.image_item = None
         self.candidate_curve = None
         self.refined_curve = None
@@ -1132,7 +1366,7 @@ class RidgeView(_ChannelView):
         self._search_time_grid_s = None
 
 
-class _KinematicView(_ChannelView):
+class _KinematicView(_ResultSourceView):
     """Show one continuous final curve with optional diagnostic overlays."""
 
     _hud_quantity = ("v", "m/s")
@@ -1149,18 +1383,10 @@ class _KinematicView(_ChannelView):
             self.tr("将视图适配到当前显示的有效速度结果。")
         )
         self.fit_result_range_button.clicked.connect(self.fit_result_range)
-        self.controls_layout.addWidget(QLabel(self.tr("结果来源")))
-        self.result_source_combo = PlotSelector({"automatic": self.tr("自动"), "guided": self.tr("人工范围")})
-        self.result_source_combo.setAccessibleName(self.tr("结果来源"))
-        self.result_source_combo.setObjectName("velocityResultSourceSelector")
-        self.result_source_combo.currentIndexChanged.connect(
-            self._result_source_changed
-        )
-        self.controls_layout.addWidget(self.result_source_combo)
+        self._add_result_source_selector("velocityResultSourceSelector")
         self.diagnostic_velocity_check = QCheckBox(self.tr("显示诊断曲线"))
         self.diagnostic_velocity_check.setProperty("fullCaption", self.diagnostic_velocity_check.text())
         self.diagnostic_velocity_check.setAccessibleName(self.diagnostic_velocity_check.text())
-        self.diagnostic_velocity_check.setIcon(vector_icon("diagnostics"))
         self.diagnostic_velocity_check.setObjectName("diagnosticVelocityCheck")
         self.diagnostic_velocity_check.setChecked(False)
         self.diagnostic_velocity_check.setToolTip(
@@ -1195,55 +1421,8 @@ class _KinematicView(_ChannelView):
         self.display_connector: Any | None = None
         self.event_reference_line: Any | None = None
         self._time_origin = ExportTimeOrigin.EVENT
-        self._automatic_analyses: Mapping[str, ChannelAnalysis] = {}
-        self._guided_analyses: Mapping[str, ChannelAnalysis] = {}
-        self._available_channel_names: tuple[str, ...] = ()
-        self.source_notice = QLabel()
-        self.source_notice.setProperty("role", "plotFooter")
         self.source_notice.setObjectName("velocityResultSourceNotice")
-        self.source_notice.setWordWrap(True)
-        self.source_notice.hide()
         self.root_layout.addWidget(self.source_notice)
-
-    @property
-    def result_source(self) -> str:
-        source = self.result_source_combo.currentData()
-        return source if isinstance(source, str) else "automatic"
-
-    def select_result_target(self, result_source: str, channel_name: str) -> bool:
-        """Select an existing mode/channel for export preview without recomputing."""
-        source_index = self.result_source_combo.findData(result_source)
-        if source_index < 0:
-            self._clear_plot()
-            self.source_notice.setText(
-                self.tr("当前没有{source}分析结果。").format(
-                    source=result_source
-                )
-            )
-            self.source_notice.show()
-            return False
-        source_blocker = QSignalBlocker(self.result_source_combo)
-        self.result_source_combo.setCurrentIndex(source_index)
-        del source_blocker
-        self._apply_result_source(
-            relative_db_floor=self._floor_db,
-            fit_view=True,
-        )
-        channel_index = self.channel_combo.findData(channel_name)
-        if channel_index < 0:
-            self._clear_plot()
-            self.source_notice.setText(
-                self.tr("当前预览中没有通道：{channel}").format(
-                    channel=channel_name
-                )
-            )
-            self.source_notice.show()
-            return False
-        channel_blocker = QSignalBlocker(self.channel_combo)
-        self.channel_combo.setCurrentIndex(channel_index)
-        del channel_blocker
-        self._channel_changed(channel_index)
-        return channel_name in self._analyses
 
     def set_export_preview_mode(self, enabled: bool) -> None:
         """Keep the final plot visible and de-emphasize diagnostics in review."""
@@ -1299,23 +1478,11 @@ class _KinematicView(_ChannelView):
         fit_view: bool = True,
         available_channel_names: tuple[str, ...] | None = None,
     ) -> None:
-        previous = self.result_source
-        self._automatic_analyses = automatic_analyses
-        self._guided_analyses = guided_analyses
-        self._available_channel_names = (
-            tuple(available_channel_names)
-            if available_channel_names is not None
-            else tuple(dict.fromkeys((*automatic_analyses, *guided_analyses)))
+        self._install_result_sets(
+            automatic_analyses,
+            guided_analyses,
+            available_channel_names,
         )
-        blocker = QSignalBlocker(self.result_source_combo)
-        self.result_source_combo.clear()
-        if automatic_analyses:
-            self.result_source_combo.addItem(self.tr("自动结果"), "automatic")
-        if guided_analyses:
-            self.result_source_combo.addItem(self.tr("人工范围结果"), "guided")
-        index = self.result_source_combo.findData(previous)
-        self.result_source_combo.setCurrentIndex(max(index, 0))
-        del blocker
         self._apply_result_source(
             relative_db_floor=relative_db_floor,
             fit_view=fit_view,
@@ -1331,86 +1498,6 @@ class _KinematicView(_ChannelView):
         channel_name = self.channel_combo.currentData()
         if isinstance(channel_name, str) and channel_name in self._analyses:
             self._render_channel(channel_name, fit_view=True)
-
-    def clear_results(self) -> None:
-        self._automatic_analyses = {}
-        self._guided_analyses = {}
-        self._available_channel_names = ()
-        self.result_source_combo.clear()
-        self.source_notice.clear()
-        self.source_notice.hide()
-        super().clear_results()
-
-    def _result_source_changed(self, _index: int) -> None:
-        self._apply_result_source(relative_db_floor=self._floor_db, fit_view=True)
-
-    def _apply_result_source(
-        self,
-        *,
-        relative_db_floor: float,
-        fit_view: bool,
-    ) -> None:
-        analyses = (
-            self._guided_analyses
-            if self.result_source == "guided"
-            else self._automatic_analyses
-        )
-        self._set_source_channels(
-            analyses,
-            relative_db_floor=relative_db_floor,
-            fit_view=fit_view,
-        )
-
-    def _set_source_channels(
-        self,
-        analyses: Mapping[str, ChannelAnalysis],
-        *,
-        relative_db_floor: float,
-        fit_view: bool,
-    ) -> None:
-        """Keep all loaded channels selectable even when one source is absent."""
-        previous_channel = self.channel_combo.currentData()
-        self._analyses = analyses
-        self._floor_db = float(relative_db_floor)
-        blocker = QSignalBlocker(self.channel_combo)
-        self.channel_combo.clear()
-        for channel_name in self._available_channel_names:
-            self.channel_combo.addItem(channel_name, channel_name)
-        index = self.channel_combo.findData(previous_channel)
-        self.channel_combo.setCurrentIndex(max(index, 0))
-        self.channel_combo.setEnabled(bool(self._available_channel_names))
-        del blocker
-        channel_name = self.channel_combo.currentData()
-        if isinstance(channel_name, str) and channel_name in analyses:
-            self._render_channel(channel_name, fit_view=fit_view)
-            self.channel_selection_changed.emit(channel_name)
-        elif isinstance(channel_name, str):
-            self._render_missing_channel(channel_name)
-
-    def _channel_changed(self, _index: int) -> None:
-        channel_name = self.channel_combo.currentData()
-        if isinstance(channel_name, str) and channel_name in self._analyses:
-            self._render_channel(channel_name, fit_view=True)
-            self.channel_selection_changed.emit(channel_name)
-        elif isinstance(channel_name, str):
-            self._render_missing_channel(channel_name)
-
-    def _render_missing_channel(self, channel_name: str) -> None:
-        """Show a source-specific absence message without disabling Velocity."""
-        source = self.result_source
-        source_name = (
-            self.tr("人工范围结果")
-            if source == "guided"
-            else self.tr("自动结果")
-        )
-        self.source_notice.setText(
-            self.tr("当前通道尚无{source}：{channel}").format(
-                source=source_name,
-                channel=channel_name,
-            )
-        )
-        self.source_notice.show()
-        self._clear_plot()
 
     def refresh_display_results(
         self,
@@ -1440,7 +1527,7 @@ class _KinematicView(_ChannelView):
         previous_platform = None if fit_view else self._pre_event_platform_level(x_bounds)
         self.plot_widget.clear()
         self.hud.reinstall()
-        self.plot_widget.addLegend(offset=(12, 12))
+        add_plot_legend(self.plot_widget)
         reference_s = analysis.signal_detection_result.manual_event_reference_time_s
         event_relative = (
             self._time_origin is ExportTimeOrigin.EVENT and reference_s is not None
@@ -1613,7 +1700,6 @@ class VelocityView(_KinematicView):
         self.uncertainty_band_check.setAccessibleName(
             self.uncertainty_band_check.text()
         )
-        self.uncertainty_band_check.setIcon(vector_icon("diagnostics"))
         self.uncertainty_band_check.setObjectName("velocityUncertaintyBandCheck")
         self.uncertainty_band_check.setChecked(False)
         self.uncertainty_band_check.setToolTip(
@@ -1714,7 +1800,7 @@ class ComparisonView(QWidget):
         """Compare sources without claiming either result is more correct."""
         self.clear_results()
         self._analyses = automatic_analyses or guided_analyses
-        self.plot_widget.addLegend(offset=(12, 12))
+        add_plot_legend(self.plot_widget)
         series: list[tuple[str, str, ChannelAnalysis]] = []
         for channel_name, analysis in automatic_analyses.items():
             series_key = (

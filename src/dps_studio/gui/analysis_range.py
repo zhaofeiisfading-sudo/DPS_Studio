@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dps_studio.gui.styles import configure_action_button_cursors
+from dps_studio.gui.styles import configure_action_button_cursors, set_field_state
 
 
 class AnalysisRangePanel(QWidget):
@@ -260,7 +260,7 @@ class AnalysisRangePanel(QWidget):
         del blocker
         self._confirmed_event_reference_s = float(value_s)
         self._event_reference_draft_set = True
-        self.event_reference_spin.setStyleSheet("")
+        set_field_state(self.event_reference_spin, None)
         self.apply_event_reference_button.setEnabled(True)
         self.clear_event_reference_button.setEnabled(
             not self.unset_event_time_radio.isChecked()
@@ -279,7 +279,7 @@ class AnalysisRangePanel(QWidget):
         blocker = QSignalBlocker(self.event_reference_spin)
         self.event_reference_spin.clear()
         del blocker
-        self.event_reference_spin.setStyleSheet("QDoubleSpinBox { border: 1px solid #b98224; }")
+        set_field_state(self.event_reference_spin, "warning")
         self.apply_event_reference_button.setEnabled(False)
         self.clear_event_reference_button.setEnabled(False)
         self.event_reference_status_label.setText(reason)
@@ -448,7 +448,7 @@ class AnalysisRangePanel(QWidget):
         if self._bounds_s is None:
             return
         self._event_reference_draft_set = True
-        self.event_reference_spin.setStyleSheet("QDoubleSpinBox { border: 1px solid #0b6fa4; }")
+        set_field_state(self.event_reference_spin, "accent")
         self.apply_event_reference_button.setEnabled(True)
         if self.manual_event_time_radio.isChecked():
             self.event_reference_confirmed.emit(
@@ -483,9 +483,8 @@ class AnalysisRangePanel(QWidget):
 
     def _set_valid(self, valid: bool) -> None:
         self.apply_button.setEnabled(valid and self._bounds_s is not None)
-        style = "" if valid else "QDoubleSpinBox { border: 1px solid #b94040; }"
-        self.start_spin.setStyleSheet(style)
-        self.end_spin.setStyleSheet(style)
+        for spin in (self.start_spin, self.end_spin):
+            set_field_state(spin, None if valid else "error")
         if self.range_is_valid != valid:
             self.range_is_valid = valid
             self.range_validity_changed.emit()

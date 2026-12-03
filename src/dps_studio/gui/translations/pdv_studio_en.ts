@@ -794,7 +794,10 @@
     <message><source>数据概览</source><translation>Data Overview</translation></message>
     <message><source>更换数据…</source><translation>Change Data…</translation></message>
     <message><source>分析范围</source><translation>Analysis Range</translation></message>
-    <message><source>在时频图上编辑上、下边界。</source><translation>Edit the boundaries on the spectrogram.</translation></message>
+    <message>
+        <source>在时频图上编辑上、下边界。</source>
+        <translation type="vanished">Edit the boundaries on the spectrogram.</translation>
+    </message>
     <message><source>光学与修正参数</source><translation>Optics and Corrections</translation></message>
     <message><source>事件参考与显示平台</source><translation>Event Reference and Display Plateau</translation></message>
     <message><source>材料参数与自定义预设</source><translation>Material Parameters and Custom Presets</translation></message>
@@ -1145,7 +1148,7 @@
         <location filename="../main_window.py" line="495"/>
         <location filename="../main_window.py" line="1151"/>
         <source>复核与导出</source>
-        <translation>Review &amp; Export</translation>
+        <translation>Review &amp;&amp; Export</translation>
     </message>
     <message>
         <source>计划提供双通道比较、质量复核和导出。production 脚本未作为 GUI 运行依赖。</source>
@@ -2397,9 +2400,8 @@ Legacy strongest peak: always use the strongest spectral peak in the search band
         <translation type="vanished">The manual boundaries cross. Adjust them before running.</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="2902"/>
         <source>正在编辑人工边界；控制点需从左到右添加。</source>
-        <translation>Editing a manual boundary; add control points from left to right.</translation>
+        <translation type="vanished">Editing a manual boundary; add control points from left to right.</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="2906"/>
@@ -2842,9 +2844,8 @@ The TASK-014 version connects only read-only data import and raw-signal display.
         <translation>Edit Upper Boundary</translation>
     </message>
     <message>
-        <location filename="../main_window.py" line="958"/>
         <source>从左到右点击控制点；再次点击本按钮、Enter 或运行时完成编辑。</source>
-        <translation>Click control points from left to right; click this button again, press Enter, or run to finish.</translation>
+        <translation type="vanished">Click control points from left to right; click this button again, press Enter, or run to finish.</translation>
     </message>
     <message>
         <location filename="../main_window.py" line="962"/>
@@ -3171,6 +3172,61 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
         <source>分析终点必须晚于起点。</source>
         <translation>The end time must be after the start.</translation>
     </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>无边界时从左到右单击绘制；已有边界时直接调整其控制点。再次点击本按钮或按 Enter 完成。</source>
+        <translation>Without a boundary, click from left to right to draw it; with one, adjust its existing points. Click this button again or press Enter to finish.</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>清空该边界的控制点并从头绘制；完成前可随时取消。</source>
+        <translation>Discard this boundary's points and draw it from scratch; you can cancel before finishing.</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>重绘</source>
+        <translation>Redraw</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>重绘上边界</source>
+        <translation>Redraw Upper Boundary</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>重绘下边界</source>
+        <translation>Redraw Lower Boundary</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>取消绘制</source>
+        <translation>Cancel Drawing</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>撤销上一步</source>
+        <translation>Undo Last Step</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>无附加滤波（STFT 默认逐窗去均值）</source>
+        <translation>No extra filter (STFT demeans each window)</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>整段去直流均值</source>
+        <translation>Remove whole-record DC mean</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>STFT 始终对每个分析窗口去均值；此处仅选择额外的整段信号滤波。</source>
+        <translation>The STFT always removes the mean of each analysis window; this only selects an additional whole-record filter.</translation>
+    </message>
+    <message>
+        <location filename="../main_window.py"/>
+        <source>当前：无附加滤波；STFT 逐窗去均值。</source>
+        <translation>Current: no extra filter; the STFT demeans each window.</translation>
+    </message>
 </context>
 <context>
     <name>QualitySummaryWidget</name>
@@ -3325,9 +3381,8 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
         <translation>lower boundary</translation>
     </message>
     <message>
-        <location filename="../ridge_corridor.py" line="191"/>
         <source>正在编辑{boundary}：请从左到右添加控制点。</source>
-        <translation>Editing {boundary}: add control points from left to right.</translation>
+        <translation type="vanished">Editing {boundary}: add control points from left to right.</translation>
     </message>
     <message>
         <source>人工上下边界发生交叉，请调整后再运行。</source>
@@ -3371,14 +3426,12 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
         <translation>Effective candidate peak search area for manual region mode</translation>
     </message>
     <message>
-        <location filename="../ridge_corridor.py" line="497"/>
         <source>人工上边界</source>
-        <translation>Manual Upper Boundary</translation>
+        <translation type="vanished">Manual Upper Boundary</translation>
     </message>
     <message>
-        <location filename="../ridge_corridor.py" line="497"/>
         <source>人工下边界</source>
-        <translation>Manual Lower Boundary</translation>
+        <translation type="vanished">Manual Lower Boundary</translation>
     </message>
     <message>
         <location filename="../ridge_corridor.py" line="532"/>
@@ -3400,6 +3453,61 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
     <message>
         <source>控制点时间必须严格递增且不能重合。</source>
         <translation type="vanished">Control-point times must be strictly increasing and cannot overlap.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>调整现有控制点：直接拖动端点，点击线段可插入新点，右键控制点可删除；完成后点击按钮。</source>
+        <translation>Adjust existing points: drag a vertex, click a segment to insert a point, right-click a vertex to delete it; click the button when done.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>绘制{boundary}：从左到右单击添加控制点；双击、Enter 或再次点击按钮完成。</source>
+        <translation>Drawing the {boundary}: click to add points from left to right; double-click, press Enter, or click the button again to finish.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>控制点调整已完成。</source>
+        <translation>Control-point adjustment finished.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>没有可撤销的控制点调整。</source>
+        <translation>There is no control-point adjustment to undo.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>已退出控制点调整；已应用的修改保留。</source>
+        <translation>Left vertex adjustment; applied changes were kept.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>插入被拒绝：新控制点必须位于相邻控制点之间。</source>
+        <translation>Insertion rejected: the new point must lie between its neighboring points.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>插入被拒绝：上下边界不能交叉。</source>
+        <translation>Insertion rejected: the upper and lower boundaries must not cross.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>每条边界至少保留两个控制点；如需整体替换，请使用“重绘”。</source>
+        <translation>Each boundary keeps at least two control points; use Redraw to replace it entirely.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>删除被拒绝：上下边界不能交叉。</source>
+        <translation>Deletion rejected: the upper and lower boundaries must not cross.</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>单击线段插入控制点</source>
+        <translation>Click the segment to insert a control point</translation>
+    </message>
+    <message>
+        <location filename="../ridge_corridor.py"/>
+        <source>拖动调整控制点；右键或 Shift+单击删除</source>
+        <translation>Drag to adjust; right-click or Shift+click to delete</translation>
     </message>
 </context>
 <context>
@@ -3469,12 +3577,28 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
         <translation>Formal Measured Ridge</translation>
     </message>
     <message>
-        <location filename="../result_views.py" line="1101"/>
         <source>逐帧质量状态：{summary}；工作点来源：{working}</source>
-        <translation>Per-frame quality states: {summary}; working-point sources: {working}</translation>
+        <translation type="vanished">Per-frame quality states: {summary}; working-point sources: {working}</translation>
     </message>
     <message><source>人工范围</source><translation>Guided</translation></message>
     <message><source>自动</source><translation>Auto</translation></message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>正式可信帧 {measured} / {total} ({ratio:.1f}%) · 工作脊线覆盖 {coverage:.1f}%</source>
+        <translation>Trusted frames {measured} / {total} ({ratio:.1f}%) · Working-ridge coverage {coverage:.1f}%</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>分析范围内没有时间帧。</source>
+        <translation>No time frames fall inside the analysis range.</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>逐帧质量状态：{summary}
+工作点来源：{working}</source>
+        <translation>Per-frame quality states: {summary}
+Working-point sources: {working}</translation>
+    </message>
 </context>
 <context>
     <name>SpectrogramView</name>
@@ -3592,9 +3716,8 @@ PDV waveforms, spectrograms and velocity analysis.</translation>
         <translation>Velocity</translation>
     </message>
     <message>
-        <location filename="../result_views.py" line="1203"/>
         <source>当前没有{source}分析结果。</source>
-        <translation>No {source} analysis result is currently available.</translation>
+        <translation type="vanished">No {source} analysis result is currently available.</translation>
     </message>
     <message>
         <location filename="../result_views.py" line="1220"/>
@@ -3923,7 +4046,10 @@ Output directory:
     <message><source>显示诊断曲线</source><translation>Show Diagnostic Curves</translation></message>
     <message><source>显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。</source><translation>Show formal/trusted apparent and corrected velocities; quality gates do not remove points from the default main curve.</translation></message>
     <message><source>速度</source><translation>Velocity</translation></message>
-    <message><source>当前没有{source}分析结果。</source><translation>No {source} analysis result is currently available.</translation></message>
+    <message>
+        <source>当前没有{source}分析结果。</source>
+        <translation type="vanished">No {source} analysis result is currently available.</translation>
+    </message>
     <message><source>当前预览中没有通道：{channel}</source><translation>The current preview has no channel named {channel}.</translation></message>
     <message><source>复核页显示与两列简表相同的最终速度数组。</source><translation>The review page shows the same final velocity array as the two-column simple CSV.</translation></message>
     <message><source>最终速度</source><translation>Final Velocity</translation></message>
@@ -3978,7 +4104,10 @@ Output directory:
     <message><source>显示诊断曲线</source><translation>Show Diagnostic Curves</translation></message>
     <message><source>显示 formal/trusted 表观速度和修正速度；默认主曲线不受质量门删点。</source><translation>Show formal/trusted apparent and corrected velocities; quality gates do not remove points from the default main curve.</translation></message>
     <message><source>速度</source><translation>Velocity</translation></message>
-    <message><source>当前没有{source}分析结果。</source><translation>No {source} analysis result is currently available.</translation></message>
+    <message>
+        <source>当前没有{source}分析结果。</source>
+        <translation type="vanished">No {source} analysis result is currently available.</translation>
+    </message>
     <message><source>当前预览中没有通道：{channel}</source><translation>The current preview has no channel named {channel}.</translation></message>
     <message><source>复核页显示与两列简表相同的最终速度数组。</source><translation>The review page shows the same final velocity array as the two-column simple CSV.</translation></message>
     <message><source>最终速度</source><translation>Final Velocity</translation></message>
@@ -4091,11 +4220,16 @@ Output directory:
     <message><source>对文件夹内的 .csv / .dat / .txt 波形文件执行统一批处理与无断点曲线导出。</source><translation>Batch process .csv / .dat / .txt waveforms in a folder and export gapless curves.</translation></message>
     <message><source>保存参数配置…</source><translation>Save Config…</translation></message>
     <message><source>保存配置…</source><translation>Save Config…</translation></message>
-    <message><source>四视图</source><translation>Overview</translation></message>
     <message><source>参数已修改，先前计算结果已失效，请重新运行分析。</source><translation>Parameters changed; previous results are stale. Please re-run analysis.</translation></message>
     <message><source>信号预处理…</source><translation>Signal Preprocessing…</translation></message>
-    <message><source>无（原始信号）</source><translation>None (Raw)</translation></message>
-    <message><source>去直流均值</source><translation>Demean (Remove DC)</translation></message>
+    <message>
+        <source>无（原始信号）</source>
+        <translation type="vanished">None (Raw)</translation>
+    </message>
+    <message>
+        <source>去直流均值</source>
+        <translation type="vanished">Demean (Remove DC)</translation>
+    </message>
     <message><source>高通滤波</source><translation>High-pass Filter</translation></message>
     <message><source>低通滤波</source><translation>Low-pass Filter</translation></message>
     <message><source>带通滤波</source><translation>Band-pass Filter</translation></message>
@@ -4108,7 +4242,10 @@ Output directory:
     <message><source>中值去刺</source><translation>Median Filter</translation></message>
     <message><source>应用预处理</source><translation>Apply Filter</translation></message>
     <message><source>恢复原始波形</source><translation>Restore Raw</translation></message>
-    <message><source>当前：未启用滤波（原始波形）</source><translation>Active: None (Raw Waveform)</translation></message>
+    <message>
+        <source>当前：未启用滤波（原始波形）</source>
+        <translation type="vanished">Active: None (Raw Waveform)</translation>
+    </message>
     <message><source>当前已启用：{mode}（不修改原始文件）</source><translation>Active: {mode} (raw file unchanged)</translation></message>
     <message><source>预处理滤波已更新；请重新计算时频图。</source><translation>Preprocessing updated; please recompute STFT.</translation></message>
     <message><source>信号预处理已应用：{mode}</source><translation>Signal preprocessing applied: {mode}</translation></message>
@@ -4186,24 +4323,46 @@ Output directory:
     <message><source>批量处理失败</source><translation>Batch Failed</translation></message>
 </context>
 <context>
-    <name>OverviewQuadView</name>
-    <message><source>通道</source><translation>Channel</translation></message>
-    <message><source>结果来源</source><translation>Result Source</translation></message>
-    <message><source>自动</source><translation>Auto</translation></message>
-    <message><source>人工范围</source><translation>Guided</translation></message>
-    <message><source>时间轴联动</source><translation>Link Time Axis</translation></message>
-    <message><source>全部视图</source><translation>Fit All</translation></message>
-    <message><source>原始 / 预处理信号</source><translation>Raw / Preprocessed Signal</translation></message>
-    <message><source>分析区截取信号</source><translation>Analysis Window Signal</translation></message>
-    <message><source>时频谱图与脊线</source><translation>Spectrogram &amp; Ridge</translation></message>
-    <message><source>连续速度曲线</source><translation>Continuous Velocity</translation></message>
-    <message><source>电压</source><translation>Voltage</translation></message>
-    <message><source>频率</source><translation>Frequency</translation></message>
-    <message><source>速度</source><translation>Velocity</translation></message>
-    <message><source>时间</source><translation>Time</translation></message>
-    <message><source>自动结果</source><translation>Automatic Result</translation></message>
-    <message><source>人工范围结果</source><translation>Manual Region Result</translation></message>
-    <message><source>连续显示速度</source><translation>Continuous Display Velocity</translation></message>
-    <message><source>正式门控速度</source><translation>Formal Gated Velocity</translation></message>
+    <name>_ResultSourceView</name>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>结果来源</source>
+        <translation>Result Source</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>自动</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>人工范围</source>
+        <translation>Guided</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>自动结果</source>
+        <translation>Automatic Result</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>人工范围结果</source>
+        <translation>Manual Region Result</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>当前没有{source}。</source>
+        <translation>No {source} is currently available.</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>当前预览中没有通道：{channel}</source>
+        <translation>The current preview has no channel named {channel}.</translation>
+    </message>
+    <message>
+        <location filename="../result_views.py"/>
+        <source>当前通道尚无{source}：{channel}</source>
+        <translation>The current channel has no {source}: {channel}</translation>
+    </message>
 </context>
 </TS>

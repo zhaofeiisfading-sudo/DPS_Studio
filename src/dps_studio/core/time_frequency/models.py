@@ -178,8 +178,8 @@ def _validate_reproducibility_metadata(result: STFTResult) -> None:
         raise STFTConfigurationError("scaling must be 'spectrum'.")
     if result.is_one_sided is not True:
         raise STFTConfigurationError("is_one_sided must be True.")
-    if result.detrend_applied is not False:
-        raise STFTConfigurationError("detrend_applied must be False.")
+    if result.detrend_applied is not True:
+        raise STFTConfigurationError("detrend_applied must be True.")
     if result.boundary_padding_applied is not False:
         raise STFTConfigurationError("boundary_padding_applied must be False.")
 

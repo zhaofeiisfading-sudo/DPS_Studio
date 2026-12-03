@@ -36,6 +36,9 @@ from dps_studio.core.workflow.models import ChannelAnalysis
 
 BUNDLE_SCHEMA_VERSION = "pdv-studio-bundle-v1"
 DEFAULT_MAX_BRIDGE_GAP_FRAMES = 5
+_DISPLAY_MINIMUM_WORKING_RUN_FRAMES = 3
+_DISPLAY_WINDOW_SCALE_MULTIPLIER = 2.0
+_DISPLAY_GAP_CHORD_FRACTION = 0.25
 
 _PDV_CHANNEL_RE = re.compile(r"^pdv_channel_(\d+)$")
 _INVALID_FILENAME_CHARS = frozenset('<>:"/\\|?*')
@@ -82,7 +85,7 @@ _DETAIL_CSV_FIELDS = (
 
 @dataclass(frozen=True, slots=True, eq=False)
 class DisplayVelocityCurveResult:
-    """Derived ready-to-plot velocity curve anchored on formal measured frames with working-ridge backfill."""
+    """Display-only values and inclusive frame intervals for each fill operation."""
 
     values: NDArray[np.float64]
     measured_frames: int
@@ -96,6 +99,11 @@ class DisplayVelocityCurveResult:
     pre_event_source: str
     backfilled_frame_count: int = 0
     backfilled_intervals: tuple[tuple[int, int], ...] = ()
+    held_intervals: tuple[tuple[int, int], ...] = ()
+    no_support_intervals: tuple[tuple[int, int], ...] = ()
+    suppressed_working_intervals: tuple[tuple[int, int], ...] = ()
+    pre_event_intervals: tuple[tuple[int, int], ...] = ()
+    pre_event_measured_frames: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,27 +168,63 @@ def channel_token(channel_name: str) -> str:
     return normalized
 
 
-def _backfill_from_working_ridge(
-    work: NDArray[np.float64],
-    continuous: NDArray[np.float64],
-) -> tuple[tuple[tuple[int, int], ...], int, bool]:
-    """Fill remaining unfilled in-window frames from continuous Working Ridge."""
-    missing_mask = ~np.isfinite(work) & np.isfinite(continuous)
-    if not np.any(missing_mask):
-        return (), 0, False
-    backfill_runs = _contiguous_true_runs(missing_mask)
-    smoothing_applied = False
-    for b_start, b_end in backfill_runs:
-        work[b_start : b_end + 1] = continuous[b_start : b_end + 1]
-        if b_end - b_start + 1 >= 3:
-            smoothing_applied = True
-            for idx in range(b_start + 1, b_end):
-                work[idx] = (
-                    0.25 * float(continuous[idx - 1])
-                    + 0.5 * float(continuous[idx])
-                    + 0.25 * float(continuous[idx + 1])
-                )
-    return backfill_runs, int(np.count_nonzero(missing_mask)), smoothing_applied
+def _dominant_measured_start(measured: NDArray[np.bool_], max_gap_frames: int) -> int:
+    """Use the cluster with the most measured frames, breaking ties by onset."""
+    runs = _contiguous_true_runs(measured)
+    cluster_start, cluster_end = runs[0]
+    best_start, best_count = cluster_start, 0
+    count = cluster_end - cluster_start + 1
+    for start, end in runs[1:]:
+        if start - cluster_end - 1 > max_gap_frames:
+            if count > best_count:
+                best_start, best_count = cluster_start, count
+            cluster_start, count = start, 0
+        count += end - start + 1
+        cluster_end = end
+    return cluster_start if count > best_count else best_start
+
+
+def _coherent_working_runs(
+    eligible: NDArray[np.bool_],
+    frequency_hz: NDArray[np.float64],
+    step_hz: float,
+) -> tuple[tuple[int, int], ...]:
+    links = eligible[:-1] & eligible[1:] & (np.abs(np.diff(frequency_hz)) <= step_hz)
+    return tuple(
+        (start, end + 1)
+        for start, end in _contiguous_true_runs(links)
+        if end - start + 2 >= _DISPLAY_MINIMUM_WORKING_RUN_FRAMES
+    )
+
+
+def _gap_working_support(
+    gap: NDArray[np.intp],
+    anchors: list[int],
+    time_s: NDArray[np.float64],
+    measured_frequency_hz: NDArray[np.float64],
+    working_frequency_hz: NDArray[np.float64],
+    eligible: NDArray[np.bool_],
+    step_hz: float,
+    max_bridge_gap_frames: int,
+) -> NDArray[np.intp]:
+    if len(anchors) == 2 and gap.size <= max_bridge_gap_frames:
+        return gap[:0]
+    working = working_frequency_hz[gap]
+    valid = eligible[gap]
+    if anchors:
+        anchor_frequency = measured_frequency_hz[anchors]
+        chord = np.interp(time_s[gap], time_s[anchors], anchor_frequency)
+        # Allow modest curvature across a real transition. With a single
+        # anchor, use a fixed envelope so late noise cannot pull the tail away.
+        tolerance_hz = max(step_hz, _DISPLAY_GAP_CHORD_FRACTION * float(np.ptp(anchor_frequency)))
+        valid &= np.abs(working - chord) <= tolerance_hz
+    runs = _coherent_working_runs(valid, working, step_hz)
+    if not runs:
+        return gap[:0]
+    if not anchors:
+        start, end = max(runs, key=lambda run: run[1] - run[0])
+        return gap[start : end + 1]
+    return np.concatenate([gap[start : end + 1] for start, end in runs])
 
 
 def build_display_velocity_curve(
@@ -191,7 +235,7 @@ def build_display_velocity_curve(
     max_bridge_gap_frames: int = DEFAULT_MAX_BRIDGE_GAP_FRAMES,
     event_reference_source: str | None = None,
 ) -> DisplayVelocityCurveResult:
-    """Build an Origin-ready continuous display curve from measured frames + working-ridge backfill."""
+    """Build a finite in-window display curve with explicit fill provenance."""
     if not isinstance(pre_event_display_enabled, bool):
         raise TypeError("pre_event_display_enabled must be a boolean.")
     if not math.isfinite(pre_event_display_velocity_m_s):
@@ -199,128 +243,111 @@ def build_display_velocity_curve(
     if max_bridge_gap_frames < 0:
         raise ResultExportValidationError("max_bridge_gap_frames must be non-negative.")
 
-    time_s = np.asarray(analysis.stft_result.time_s, dtype=np.float64)
-    states = analysis.signal_detection_result.signal_states
-    corrected = np.asarray(analysis.corrected_velocity_m_s, dtype=np.float64)
-    continuous = np.asarray(analysis.continuous_corrected_velocity_m_s, dtype=np.float64)
+    stft = analysis.stft_result
+    detection = analysis.signal_detection_result
+    time_s = stft.time_s
+    states = detection.signal_states
+    corrected = analysis.corrected_velocity_m_s
+    continuous = analysis.continuous_corrected_velocity_m_s
     total_frames = int(time_s.size)
+    measured = np.array([state is SignalState.MEASURED for state in states]) & np.isfinite(corrected)
+    in_window = np.array([state is not SignalState.OUTSIDE_ANALYSIS_WINDOW for state in states])
+    measured_frames = int(np.count_nonzero(measured))
 
-    gated = np.full(total_frames, np.nan, dtype=np.float64)
-    for idx in range(total_frames):
-        val = float(corrected[idx])
-        if states[idx] is SignalState.MEASURED and math.isfinite(val):
-            gated[idx] = val
-
-    measured_indices = np.flatnonzero(np.isfinite(gated))
-    measured_frames = int(measured_indices.size)
-    manual_ref = analysis.signal_detection_result.manual_event_reference_time_s
+    manual_ref = detection.manual_event_reference_time_s
     manual_valid = (
-        manual_ref is not None
-        and math.isfinite(manual_ref)
-        and float(time_s[0]) <= float(manual_ref) <= float(time_s[-1])
+        manual_ref is not None and time_s[0] <= manual_ref <= time_s[-1]
     )
     cand = analysis.stream_event_candidates.primary_candidate_time_s
-
-    if measured_frames == 0:
-        work = np.full(total_frames, np.nan, dtype=np.float64)
-        resolved_t_event: float | None
-        pre_event_source: str
-        if pre_event_display_enabled:
-            if manual_valid:
-                assert manual_ref is not None
-                resolved_t_event = float(manual_ref)
-                pre_event_source = event_reference_source or "explicit_event_reference"
-                work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
-            elif cand is not None and math.isfinite(cand) and float(time_s[0]) < float(cand) <= float(time_s[-1]):
-                resolved_t_event = float(cand)
-                pre_event_source = "stream_event_candidate"
-                work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
-            else:
-                resolved_t_event = None
-                pre_event_source = "no_measured_frames_working_fallback"
-        else:
-            resolved_t_event = float(manual_ref) if manual_valid and manual_ref is not None else None
-            pre_event_source = "disabled"
-        backfilled_intervals, backfilled_frame_count, backfill_smoothed = _backfill_from_working_ridge(
-            work, continuous
-        )
-        return DisplayVelocityCurveResult(
-            values=work,
-            measured_frames=0,
-            total_frames=total_frames,
-            bridged_gap_count=0,
-            bridged_frame_count=0,
-            bridged_intervals=(),
-            smoothing_applied=backfill_smoothed,
-            pre_event_enabled=pre_event_display_enabled,
-            pre_event_time_s=resolved_t_event,
-            pre_event_source=pre_event_source,
-            backfilled_frame_count=backfilled_frame_count,
-            backfilled_intervals=backfilled_intervals,
-        )
-
-    runs = _contiguous_true_runs(np.isfinite(gated))
-    work = gated.copy()
-    smoothing_applied = False
-    for run_start, run_end in runs:
-        if run_end - run_start + 1 >= 3:
-            smoothing_applied = True
-            for idx in range(run_start + 1, run_end):
-                work[idx] = 0.25 * gated[idx - 1] + 0.5 * gated[idx] + 0.25 * gated[idx + 1]
-
-    bridged_intervals: list[tuple[int, int]] = []
-    bridged_frame_count = 0
-    for (_left_start, left_end), (right_start, _right_end) in zip(runs, runs[1:], strict=False):
-        gap_start = left_end + 1
-        gap_end = right_start - 1
-        gap_len = gap_end - gap_start + 1
-        if 1 <= gap_len <= max_bridge_gap_frames:
-            t0 = float(time_s[left_end])
-            t1 = float(time_s[right_start])
-            v0 = float(work[left_end])
-            v1 = float(work[right_start])
-            dt = t1 - t0
-            for idx in range(gap_start, gap_end + 1):
-                alpha = (float(time_s[idx]) - t0) / dt if dt > 0.0 else (idx - left_end) / (right_start - left_end)
-                work[idx] = v0 + alpha * (v1 - v0)
-            bridged_intervals.append((gap_start, gap_end))
-            bridged_frame_count += gap_len
-
-    first_measured_t = float(time_s[int(measured_indices[0])])
+    resolved_t_event = manual_ref if manual_valid else None
+    pre_event_source = "disabled"
     if pre_event_display_enabled:
         if manual_valid:
-            assert manual_ref is not None
-            resolved_t_event = float(manual_ref)
             pre_event_source = event_reference_source or "explicit_event_reference"
-        elif cand is not None and math.isfinite(cand) and float(time_s[0]) < float(cand) <= first_measured_t:
+        elif cand is not None and time_s[0] <= cand <= time_s[-1]:
             resolved_t_event = float(cand)
             pre_event_source = "stream_event_candidate"
+        elif measured_frames:
+            resolved_t_event = float(time_s[_dominant_measured_start(measured, max_bridge_gap_frames)])
+            pre_event_source = "dominant_measured_cluster"
         else:
-            resolved_t_event = first_measured_t
-            pre_event_source = "first_measured_frame"
-        work[time_s < resolved_t_event] = float(pre_event_display_velocity_m_s)
-    else:
-        resolved_t_event = float(manual_ref) if manual_valid and manual_ref is not None else None
-        pre_event_source = "disabled"
+            pre_event_source = "no_measured_frames_working_fallback"
 
-    backfilled_intervals, backfilled_frame_count, backfill_smoothed = _backfill_from_working_ridge(
-        work, continuous
+    pre_event = np.zeros(total_frames, dtype=np.bool_)
+    if pre_event_display_enabled and resolved_t_event is not None:
+        pre_event = time_s < resolved_t_event
+    active = in_window & ~pre_event
+    display_measured = measured & active
+    work = np.where(display_measured, corrected, np.nan)
+    work[pre_event] = pre_event_display_velocity_m_s
+
+    # The finite-window scale is independent of FFT zero padding.
+    step_hz = _DISPLAY_WINDOW_SCALE_MULTIPLIER * stft.sample_rate_hz / stft.window_length_samples
+    measured_step = np.abs(np.diff(detection.refined_frequency_hz))
+    smooth = (
+        display_measured[:-2] & display_measured[1:-1] & display_measured[2:]
+        & (measured_step[:-1] <= step_hz) & (measured_step[1:] <= step_hz)
     )
-    smoothing_applied = smoothing_applied or backfill_smoothed
+    indices = np.flatnonzero(smooth) + 1
+    work[indices] = 0.25 * corrected[indices - 1] + 0.5 * corrected[indices] + 0.25 * corrected[indices + 1]
 
+    working_frequency = analysis.working_frequency_hz
+    frequency = stft.frequency_hz
+    first_bin = int(np.searchsorted(frequency, analysis.ridge_result.minimum_frequency_hz))
+    last_bin = int(np.searchsorted(frequency, analysis.ridge_result.maximum_frequency_hz, side="right")) - 1
+    eligible = np.zeros(total_frames, dtype=np.bool_)
+    if first_bin < last_bin:
+        eligible = (
+            np.isfinite(continuous)
+            & (working_frequency > frequency[first_bin])
+            & (working_frequency < frequency[last_bin])
+            & np.array([state is not SignalState.PEAK_AT_BAND_BOUNDARY for state in states])
+        )
+    backfilled = np.zeros(total_frames, dtype=np.bool_)
+    bridged = np.zeros(total_frames, dtype=np.bool_)
+    held = np.zeros(total_frames, dtype=np.bool_)
+    no_support = np.zeros(total_frames, dtype=np.bool_)
+    for start, end in _contiguous_true_runs(active & ~display_measured):
+        gap = np.arange(start, end + 1)
+        left = [start - 1] if start > 0 and display_measured[start - 1] else []
+        right = [end + 1] if end + 1 < total_frames and display_measured[end + 1] else []
+        working_support = _gap_working_support(
+            gap, left + right, time_s, detection.refined_frequency_hz,
+            working_frequency, eligible, step_hz, max_bridge_gap_frames,
+        )
+        backfilled[working_support] = True
+        work[working_support] = continuous[working_support]
+        support = np.concatenate((np.asarray(left, dtype=np.intp), working_support, np.asarray(right, dtype=np.intp)))
+        if not support.size:
+            work[gap] = pre_event_display_velocity_m_s
+            no_support[gap] = True
+            continue
+        work[gap] = np.interp(time_s[gap], time_s[support], work[support])
+        interior = (gap > support[0]) & (gap < support[-1])
+        bridged[gap] = interior & ~backfilled[gap]
+        held[gap] = ~interior & ~backfilled[gap]
+
+    bridged_intervals = _contiguous_true_runs(bridged)
     return DisplayVelocityCurveResult(
         values=work,
         measured_frames=measured_frames,
         total_frames=total_frames,
         bridged_gap_count=len(bridged_intervals),
-        bridged_frame_count=bridged_frame_count,
-        bridged_intervals=tuple(bridged_intervals),
-        smoothing_applied=smoothing_applied,
+        bridged_frame_count=int(np.count_nonzero(bridged)),
+        bridged_intervals=bridged_intervals,
+        smoothing_applied=bool(indices.size),
         pre_event_enabled=pre_event_display_enabled,
         pre_event_time_s=resolved_t_event,
         pre_event_source=pre_event_source,
-        backfilled_frame_count=backfilled_frame_count,
-        backfilled_intervals=backfilled_intervals,
+        backfilled_frame_count=int(np.count_nonzero(backfilled)),
+        backfilled_intervals=_contiguous_true_runs(backfilled),
+        held_intervals=_contiguous_true_runs(held),
+        no_support_intervals=_contiguous_true_runs(no_support),
+        suppressed_working_intervals=_contiguous_true_runs(
+            active & ~display_measured & ~backfilled & np.isfinite(continuous)
+        ),
+        pre_event_intervals=_contiguous_true_runs(pre_event),
+        pre_event_measured_frames=int(np.count_nonzero(measured & pre_event)),
     )
 
 
@@ -874,6 +901,7 @@ def _build_run_summary(
             "hop_samples": analysis.stft_result.hop_samples,
             "nfft": analysis.stft_result.nfft,
             "sample_rate_hz": analysis.stft_result.sample_rate_hz,
+            "detrend_applied": analysis.stft_result.detrend_applied,
             "search_minimum_frequency_hz": analysis.ridge_result.minimum_frequency_hz,
             "search_maximum_frequency_hz": analysis.ridge_result.maximum_frequency_hz,
         }
@@ -883,7 +911,7 @@ def _build_run_summary(
         name: {
             "measured_frames": curve.measured_frames,
             "total_frames": curve.total_frames,
-            "smoothing": "3-frame [1,2,1]/4 interior binomial (endpoints preserved)"
+            "smoothing": "3-frame [1,2,1]/4 within continuous measured runs"
             if curve.smoothing_applied else "none",
             "smoothing_applied": curve.smoothing_applied,
             "max_bridge_gap_frames": options.max_bridge_gap_frames,
@@ -893,10 +921,22 @@ def _build_run_summary(
             "backfilled_gap_count": len(curve.backfilled_intervals),
             "backfilled_frame_count": curve.backfilled_frame_count,
             "backfilled_intervals": [[s, e] for s, e in curve.backfilled_intervals],
+            "held_intervals": [[s, e] for s, e in curve.held_intervals],
+            "no_support_intervals": [[s, e] for s, e in curve.no_support_intervals],
+            "no_support_display_velocity_m_s": options.pre_event_display_velocity_m_s,
+            "suppressed_working_intervals": [[s, e] for s, e in curve.suppressed_working_intervals],
             "gapless_working_backfill": True,
+            "minimum_coherent_working_run_frames": _DISPLAY_MINIMUM_WORKING_RUN_FRAMES,
+            "working_frequency_step_limit_hz": (
+                _DISPLAY_WINDOW_SCALE_MULTIPLIER * channels[name].stft_result.sample_rate_hz
+                / channels[name].stft_result.window_length_samples
+            ),
+            "gap_chord_span_tolerance_fraction": _DISPLAY_GAP_CHORD_FRACTION,
             "pre_event_enabled": curve.pre_event_enabled,
             "pre_event_time_s": curve.pre_event_time_s,
             "pre_event_source": curve.pre_event_source,
+            "pre_event_intervals": [[s, e] for s, e in curve.pre_event_intervals],
+            "pre_event_measured_frames": curve.pre_event_measured_frames,
             "pre_event_display_velocity_m_s": options.pre_event_display_velocity_m_s
             if curve.pre_event_enabled else None,
         }

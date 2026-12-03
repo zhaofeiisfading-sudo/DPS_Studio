@@ -21,10 +21,17 @@ from dps_studio.core.export import (
     channel_token,
     export_result_bundle,
 )
+from dps_studio.core.io import read_delimited_signals
 from dps_studio.core.models import SignalRecord
-from dps_studio.core.physics import WindowMaterial, VelocityCorrectionConfig
+from dps_studio.core.physics import VelocityCorrectionConfig, WindowMaterial, apply_velocity_corrections
 from dps_studio.core.quality import SignalDetectionResult, SignalState
-from dps_studio.core.workflow import analyze_configuration, configure_channel_event_reference, load_workflow_config
+from dps_studio.core.workflow import (
+    ChannelAnalysis,
+    analyze_configuration,
+    analyze_profile,
+    configure_channel_event_reference,
+    load_workflow_config,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,10 +74,16 @@ def _make_dual_analyses() -> dict:
     )
 
 
-def _with_synthetic_states(base_analysis, states: list[SignalState], corrected_vals: np.ndarray):
+def _with_synthetic_states(
+    base_analysis: ChannelAnalysis,
+    states: list[SignalState],
+    corrected_vals: np.ndarray,
+    *,
+    measured_freq_hz: float | np.ndarray = 1.0e9,
+) -> ChannelAnalysis:
     detection: SignalDetectionResult = base_analysis.signal_detection_result
     measured = np.array([s is SignalState.MEASURED for s in states], dtype=np.bool_)
-    new_refined = np.where(measured, 1.0e9, np.nan)
+    new_refined = np.where(measured, measured_freq_hz, np.nan)
     new_app = np.where(measured, corrected_vals, np.nan)
     new_detection = replace(
         detection,
@@ -89,6 +102,31 @@ def _with_synthetic_states(base_analysis, states: list[SignalState], corrected_v
         signal_detection_result=new_detection,
         refined_velocity_m_s=new_app,
         velocity_correction_result=new_corr,
+    )
+
+
+def _with_working_frequency(analysis: ChannelAnalysis, frequency_hz: np.ndarray) -> ChannelAnalysis:
+    correction = analysis.working_velocity_correction_result
+    apparent = frequency_hz * correction.vacuum_wavelength_m / 2.0
+    return replace(
+        analysis,
+        working_frequency_hz=frequency_hz,
+        working_velocity_m_s=apparent,
+        working_velocity_correction_result=apply_velocity_corrections(
+            apparent, config=correction.config, vacuum_wavelength_m=correction.vacuum_wavelength_m,
+        ),
+    )
+
+
+def _without_candidate(analysis: ChannelAnalysis) -> ChannelAnalysis:
+    return replace(
+        analysis,
+        stream_event_candidates=replace(
+            analysis.stream_event_candidates,
+            segment_assessments=(),
+            primary_candidate_segment_id=None,
+            primary_candidate_time_s=None,
+        ),
     )
 
 
@@ -118,30 +156,29 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     corrected[base + 8] = 180.0
     corrected[base + 9] = 200.0
 
-    # Gap 2 (len=6 > 5): base+10..base+15 -> MUST stay NaN (not bridged)
-    # Segment 3 (len=3): base+16..base+18
+    # Gap 2 (len=6 > 5): all working samples are distant from the anchored chord.
     for offset, val in zip((16, 17, 18), (300.0, 340.0, 300.0), strict=True):
         states[base + offset] = SignalState.MEASURED
         corrected[base + offset] = val
 
-    synthetic = _with_synthetic_states(analysis, states, corrected)
+    working = np.full(n, 3.0e9)
+    synthetic = _with_synthetic_states(_with_working_frequency(analysis, working), states, corrected)
     curve = build_display_velocity_curve(synthetic, pre_event_display_enabled=True)
     assert curve.measured_frames == 10
-    assert curve.bridged_gap_count == 1
-    assert curve.bridged_frame_count == 3
-    assert curve.bridged_intervals == ((base + 5, base + 7),)
+    assert curve.bridged_gap_count == 2
+    assert curve.bridged_frame_count == 9
+    assert curve.bridged_intervals == ((base + 5, base + 7), (base + 10, base + 15))
     assert curve.smoothing_applied is True
     assert curve.pre_event_source == "stream_event_candidate"
     assert curve.pre_event_time_s == pytest.approx(cand_t)
 
-    # Pre-event platform strictly before cand_t; gap between cand_t and base backfilled from working ridge
     before_cand = time_s < cand_t
     assert np.any(before_cand)
     np.testing.assert_array_equal(curve.values[before_cand], 0.0)
     assert np.all(np.isfinite(curve.values))
-    assert curve.backfilled_frame_count > 0
-    assert (base + 10, base + 15) in curve.backfilled_intervals
-    assert (base + 19, n - 1) in curve.backfilled_intervals
+    assert curve.backfilled_frame_count == 0
+    assert curve.held_intervals == ((cand_idx, base - 1), (base + 19, n - 1))
+    assert (base + 10, base + 15) in curve.suppressed_working_intervals
 
     # Endpoints preserved & interior [1,2,1]/4 smoothed for measured segments
     assert curve.values[base] == pytest.approx(100.0)
@@ -155,22 +192,14 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     assert curve.values[base + 8] == pytest.approx(180.0)
     assert curve.values[base + 9] == pytest.approx(200.0)
 
-    # Gap > 5 and trailing unmeasured frames backfilled smoothly from working ridge (endpoints preserved)
-    continuous = analysis.continuous_corrected_velocity_m_s
-    assert curve.values[base + 10] == pytest.approx(float(continuous[base + 10]))
-    assert curve.values[base + 11] == pytest.approx(
-        0.25 * float(continuous[base + 10])
-        + 0.5 * float(continuous[base + 11])
-        + 0.25 * float(continuous[base + 12])
-    )
-    assert curve.values[base + 15] == pytest.approx(float(continuous[base + 15]))
+    np.testing.assert_allclose(curve.values[base + 10 : base + 16], np.linspace(200.0, 300.0, 8)[1:-1])
     assert curve.values[base + 16] == pytest.approx(300.0)
     assert curve.values[base + 17] == pytest.approx(320.0)
     assert curve.values[base + 18] == pytest.approx(300.0)
-    assert np.all(np.isfinite(curve.values[base + 19 :]))
+    np.testing.assert_array_equal(curve.values[base + 19 :], 300.0)
 
 
-def test_build_display_velocity_curve_zero_measured_backfills_working_ridge() -> None:
+def test_zero_measured_with_only_boundary_peaks_uses_explicit_placeholder() -> None:
     analysis = _make_dual_analyses()["pdv_channel_1"]
     n = analysis.stft_result.time_s.size
     zero_states = [SignalState.PEAK_AT_BAND_BOUNDARY] * n
@@ -180,24 +209,169 @@ def test_build_display_velocity_curve_zero_measured_backfills_working_ridge() ->
     assert curve.pre_event_source in {"stream_event_candidate", "no_measured_frames_working_fallback"}
     assert curve.bridged_gap_count == 0
     assert curve.bridged_intervals == ()
-    assert curve.backfilled_frame_count > 0
-    assert np.all(np.isfinite(curve.values))
+    np.testing.assert_array_equal(curve.values, 0.0)
 
-    no_cand = replace(
-        synthetic,
-        stream_event_candidates=replace(
-            synthetic.stream_event_candidates,
-            segment_assessments=(),
-            primary_candidate_segment_id=None,
-            primary_candidate_time_s=None,
-        ),
-    )
-    fallback_curve = build_display_velocity_curve(no_cand, pre_event_display_enabled=True)
+    fallback_curve = build_display_velocity_curve(_without_candidate(synthetic), pre_event_display_enabled=True)
     assert fallback_curve.measured_frames == 0
     assert fallback_curve.pre_event_source == "no_measured_frames_working_fallback"
-    assert fallback_curve.backfilled_frame_count == n
-    assert fallback_curve.backfilled_intervals == ((0, n - 1),)
-    assert np.all(np.isfinite(fallback_curve.values))
+    assert fallback_curve.backfilled_frame_count == 0
+    assert fallback_curve.no_support_intervals == ((0, n - 1),)
+    assert fallback_curve.suppressed_working_intervals == ((0, n - 1),)
+    np.testing.assert_array_equal(fallback_curve.values, 0.0)
+
+
+def test_zero_measured_keeps_dominant_coherent_working_segment() -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    n = analysis.stft_result.time_s.size
+    working = np.resize([0.234375e9, 3.5e9], n)
+    working[20:30] = np.linspace(1.1e9, 1.2e9, 10)
+    working[50:52] = [2.9e9, 2.9e9]
+    synthetic = _without_candidate(_with_synthetic_states(
+        _with_working_frequency(analysis, working), [SignalState.NO_DETECTABLE_BEAT] * n, np.full(n, np.nan),
+    ))
+    curve = build_display_velocity_curve(synthetic)
+    raw = synthetic.continuous_corrected_velocity_m_s
+    assert curve.backfilled_intervals == ((20, 29),)
+    assert curve.held_intervals == ((0, 19), (30, n - 1))
+    assert curve.no_support_intervals == ()
+    np.testing.assert_array_equal(curve.values[:20], raw[20])
+    np.testing.assert_array_equal(curve.values[20:30], raw[20:30])
+    np.testing.assert_array_equal(curve.values[30:], raw[29])
+
+
+def test_candidate_hides_pre_shock_measured_blip_and_preserves_fast_front(tmp_path: Path) -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    times = analysis.stft_result.time_s
+    candidate = analysis.stream_event_candidates.primary_candidate_time_s
+    assert candidate is not None
+    onset = int(np.searchsorted(times, candidate))
+    early = slice(onset - 10, onset - 7)
+    states = [SignalState.NO_DETECTABLE_BEAT] * times.size
+    states[early] = [SignalState.MEASURED] * 3
+    states[onset:onset + 5] = [SignalState.MEASURED] * 5
+    corrected = np.full(times.size, np.nan)
+    corrected[early] = 1350.0
+    corrected[onset:onset + 5] = [400.0, 1000.0, 1050.0, 1040.0, 1050.0]
+    measured_freq = np.full(times.size, 1.7e9)
+    measured_freq[onset] = 0.7e9
+    synthetic = _with_synthetic_states(analysis, states, corrected, measured_freq_hz=measured_freq)
+
+    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC,
+                                                       {"pdv_channel_1": synthetic}))
+    with report.velocity_display_csv_path.open(newline="", encoding="utf-8") as handle:
+        display = [float(row["ch1_display_velocity_m_s"]) for row in csv.DictReader(handle)]
+    with report.velocity_gated_csv_path.open(newline="", encoding="utf-8") as handle:
+        gated = [row["ch1_gated_velocity_m_s"] for row in csv.DictReader(handle)]
+    np.testing.assert_array_equal(display[:onset], 0.0)
+    np.testing.assert_array_equal(display[onset:onset + 2], [400.0, 1000.0])
+    assert gated[early] == ["1350.0"] * 3
+    assert gated[onset - 1] == ""
+    curve = report.display_curves["pdv_channel_1"]
+    assert curve.pre_event_time_s == candidate
+    assert curve.pre_event_measured_frames == 3
+    assert curve.bridged_intervals == ()
+
+
+def test_dominant_cluster_when_no_candidate_joins_short_internal_gaps() -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    times = analysis.stft_result.time_s
+    states = [SignalState.NO_DETECTABLE_BEAT] * times.size
+    for first, end in ((2, 5), (20, 24), (27, 31), (50, 57)):
+        states[first:end] = [SignalState.MEASURED] * (end - first)
+    synthetic = _without_candidate(_with_synthetic_states(analysis, states, np.full(times.size, 500.0)))
+    curve = build_display_velocity_curve(synthetic)
+    assert curve.pre_event_time_s == times[20]
+    assert curve.pre_event_source == "dominant_measured_cluster"
+    np.testing.assert_array_equal(curve.values[:20], 0.0)
+    assert curve.values[20] == 500.0
+
+
+def test_internal_gap_keeps_coherent_ridge_and_suppresses_boundary_and_spike() -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    n = analysis.stft_result.time_s.size
+    working = np.full(n, 1.0e9)
+    first_bin = np.searchsorted(analysis.stft_result.frequency_hz, analysis.ridge_result.minimum_frequency_hz)
+    working[30:36] = analysis.stft_result.frequency_hz[first_bin]
+    working[36:40] = np.linspace(1.06e9, 1.12e9, 4)
+    working[40] = 3.8e9
+    working[50:] = np.resize([analysis.stft_result.frequency_hz[first_bin], 3.8e9], n - 50)
+    states = [SignalState.NO_DETECTABLE_BEAT] * n
+    states[28:30] = [SignalState.MEASURED] * 2
+    states[42:50] = [SignalState.MEASURED] * 8
+    states[30:33] = [SignalState.PEAK_AT_BAND_BOUNDARY] * 3
+    synthetic = _with_synthetic_states(_with_working_frequency(analysis, working), states, np.full(n, 650.0))
+    reference = float(synthetic.stft_result.time_s[28])
+    synthetic = configure_channel_event_reference(
+        synthetic, event_reference_time_s=reference, event_reference_source="manual",
+        enable_pre_event_display=True, pre_event_display_velocity_m_s=0.0,
+    )
+    curve = build_display_velocity_curve(synthetic, event_reference_source="manual")
+    raw = synthetic.continuous_corrected_velocity_m_s
+    assert curve.pre_event_time_s == reference
+    assert curve.pre_event_source == "manual"
+    assert curve.bridged_intervals == ((30, 35), (40, 41))
+    assert curve.backfilled_intervals == ((36, 39),)
+    assert curve.held_intervals == ((50, n - 1),)
+    assert curve.suppressed_working_intervals == ((30, 35), (40, 41), (50, n - 1))
+    np.testing.assert_array_equal(curve.values[36:40], raw[36:40])
+    np.testing.assert_array_equal(curve.values[50:], 650.0)
+    assert np.all((curve.values[30:42] > 600.0) & (curve.values[30:42] < 800.0))
+
+
+@pytest.mark.parametrize(("filename", "has_early_blip", "has_tail"), [
+    ("20260607.csv", True, False),
+    ("20201210m.dat", False, True),
+    ("20201211m.dat", True, True),
+])
+def test_real_display_bundle_preserves_gated_and_raw(
+    tmp_path: Path, pytestconfig: pytest.Config, filename: str, has_early_blip: bool, has_tail: bool,
+) -> None:
+    if pytestconfig.getoption("--portable-ci"):
+        pytest.skip("Private waveform regression requires the local raw data inventory.")
+    source, = (ROOT / "data/raw").rglob(filename)
+    base = load_workflow_config(ROOT / "configs/pdv_studio_defaults.toml", repository_root=ROOT)
+    loaded = read_delimited_signals(source, time_column=0, voltage_columns={"pdv_channel_1": 1}, delimiter=",")
+    analyses = analyze_profile(
+        loaded.records,
+        profile=base.analysis.default_profile,
+        vacuum_wavelength_m=base.analysis.vacuum_wavelength_m,
+        detection_config=base.quality.signal_detection,
+        event_candidate_config=base.event_candidate,
+        automatic_ridge_selection_config=base.automatic_ridge_selection,
+        velocity_correction_config=base.velocity_correction,
+        background_guard_window_scale=base.quality.background_guard_window_scale,
+        minimum_background_bin_count=base.quality.minimum_background_bin_count,
+    )
+    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC, analyses))
+    name = "pdv_channel_1"
+    analysis = analyses[name]
+    curve = report.display_curves[name]
+    measured = np.array([s is SignalState.MEASURED for s in analysis.signal_detection_result.signal_states])
+    candidate = analysis.stream_event_candidates.primary_candidate_time_s
+    assert candidate is not None and curve.pre_event_time_s == candidate
+    before = analysis.stft_result.time_s < candidate
+    assert bool(np.any(before & measured)) is has_early_blip
+
+    def read(path: Path, kind: str) -> list[str]:
+        with path.open(newline="", encoding="utf-8") as handle:
+            return [row[f"ch1_{kind}_velocity_m_s"] for row in csv.DictReader(handle)]
+
+    raw = np.array(read(report.velocity_raw_csv_path, "raw"), dtype=float)
+    gated = read(report.velocity_gated_csv_path, "gated")
+    display = np.array(read(report.velocity_display_csv_path, "display"), dtype=float)
+    assert np.isfinite(display).all()
+    np.testing.assert_array_equal(display[before], 0.0)
+    np.testing.assert_array_equal(raw, analysis.continuous_corrected_velocity_m_s)
+    np.testing.assert_array_equal([cell != "" for cell in gated], measured)
+    np.testing.assert_array_equal([float(cell) for cell in gated if cell], analysis.corrected_velocity_m_s[measured])
+    if has_tail:
+        last = np.flatnonzero(measured)[-1]
+        assert np.max(np.abs(np.diff(raw[last:]))) > 1000.0
+        assert np.max(np.abs(np.diff(display[last:]))) < 30.0
+        assert curve.held_intervals[-1][1] == display.size - 1
+    summary = json.loads(report.run_summary_json_path.read_text(encoding="utf-8"))
+    assert summary["stft_and_ridge"][name]["detrend_applied"] is True
+    assert summary["display_processing"][name]["pre_event_measured_frames"] == int(np.count_nonzero(before & measured))
 
 
 def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path: Path) -> None:

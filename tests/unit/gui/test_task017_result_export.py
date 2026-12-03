@@ -157,7 +157,10 @@ def test_export_controls_are_translated_in_english(qapp: QApplication) -> None:
     window = MainWindow(translation_manager=manager)
     try:
         assert window.export_directory_button.text() == "Choose Export Directory…"
-        assert window.action_export.text() == "Review & Export"
+        # "&&" is a literal ampersand in QAction text; a bare "&" would be read as a
+        # mnemonic and render "Review  Export" in the File menu and toolbar.
+        assert window.action_export.text() == "Review && Export"
+        assert window.action_export.iconText() == "Review & Export"
         assert window.export_button.text() == "Export Results"
         assert window.export_description_label.text() == (
             "Exports 5 files: velocity_raw.csv, velocity_gated.csv, "

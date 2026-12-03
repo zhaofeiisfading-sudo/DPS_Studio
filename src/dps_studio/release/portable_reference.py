@@ -1,7 +1,8 @@
-"""Auditable 1-D numerical contract using public, unchanged Production APIs.
+"""Auditable 1-D numerical contract using public Production APIs.
 
 No spectrum is serialized. NaNs are JSON null; masks, bin identities, quality
 and event selections are compared independently from floating point tolerances.
+Contract 2 captures the per-window demeaned STFT chain.
 """
 
 from __future__ import annotations
@@ -196,7 +197,7 @@ def capture_snapshot(source: Path, output_directory: Path) -> dict[str, Any]:
     if before != file_hash(source):
         raise RuntimeError("Release verification modified its input")
     return {
-        "contract_version": 1, "software_version": __version__, "input_sha256": before,
+        "contract_version": 2, "software_version": __version__, "input_sha256": before,
         "input_lf_sha256": lf_text_hash(source),
         "sample_count": loaded.row_count, "input_unchanged": True,
         "config_sha256": file_hash(config_path),

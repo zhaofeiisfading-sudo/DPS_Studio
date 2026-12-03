@@ -166,7 +166,7 @@ def _parser() -> argparse.ArgumentParser:
         "--preprocess-filter",
         choices=tuple(item.value for item in PreprocessFilterType),
         default=None,
-        help="Optional waveform filter (default: none).",
+        help="Optional whole-waveform filter (default: none). The STFT always demeans each window.",
     )
     preproc.add_argument("--preprocess-order", type=int, default=None, help="Butterworth filter order (1..12).")
     preproc.add_argument("--preprocess-low-freq-hz", type=float, default=None, help="High-pass / band-pass lower cutoff in Hz.")

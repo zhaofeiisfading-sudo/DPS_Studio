@@ -74,12 +74,14 @@ def test_frame_1015_is_formally_promoted_and_legacy_remains_recoverable() -> Non
     assert _sha256(source) == source_hash
 
     frame = 1015
+    # Per-window demeaning shifts the two sub-bin estimates; the selected
+    # branches, quality decision and continuity candidate rank stay the same.
     assert legacy.refined_result.refined_frequency_hz[frame] == pytest.approx(
-        508.751027843821e6
+        508.749573599772e6
     )
     assert math.isnan(legacy.refined_velocity_m_s[frame])
     assert continuity.refined_result.refined_frequency_hz[frame] == pytest.approx(
-        211.379347724094e6
+        211.362362228432e6
     )
     assert continuity.signal_detection_result.signal_states[frame].value == "measured"
     assert continuity.automatic_ridge_selection_result.origins[frame] is (
@@ -110,7 +112,7 @@ def test_frame_1015_is_formally_promoted_and_legacy_remains_recoverable() -> Non
     ).apparent_velocity_m_s[0]
     assert continuity.refined_velocity_m_s[frame] == pytest.approx(expected)
     assert continuity.refined_velocity_m_s[frame] == pytest.approx(
-        163.81899448617307
+        163.8058307270347
     )
     assert (
         continuity.stream_event_candidates.primary_candidate_time_s

@@ -1,7 +1,9 @@
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.signal import get_window
 
 import dps_studio.core.time_frequency.stft as stft_module
 from dps_studio.core.models import DPSStudioError, SignalRecord
@@ -52,7 +54,7 @@ def test_known_bin_centered_sine_has_expected_peak_and_metadata() -> None:
     assert result.hop_samples == 128
     assert result.scaling == "spectrum"
     assert result.is_one_sided is True
-    assert result.detrend_applied is False
+    assert result.detrend_applied is True
     assert result.boundary_padding_applied is False
 
 
@@ -96,14 +98,30 @@ def test_larger_nfft_densifies_grid_without_changing_frame_count() -> None:
     assert np.diff(zero_padded.frequency_hz)[0] < np.diff(base.frequency_hz)[0]
 
 
-def test_constant_input_retains_dc_without_detrending_or_mean_removal() -> None:
+def test_constant_input_is_removed_in_each_window() -> None:
     time_s = np.arange(512, dtype=np.float64) / 1024.0
     record = SignalRecord(time_s, np.full(time_s.size, 3.25))
 
     result = _default_stft(record)
 
-    assert np.all(np.abs(result.spectrum[0]) == pytest.approx(3.25))
-    assert np.all(np.abs(result.spectrum[0]) > np.max(np.abs(result.spectrum[1:]), axis=0))
+    np.testing.assert_array_equal(result.spectrum, 0.0)
+
+
+def test_demeaning_precedes_windowing_and_uses_each_frame_mean() -> None:
+    time_s = np.arange(1024, dtype=np.float64) / 1024.0
+    voltage = 3.25 + 0.5 * time_s + np.sin(2 * np.pi * 11.5 * time_s)
+    result = _default_stft(SignalRecord(time_s, voltage), nfft=512)
+    frames = np.lib.stride_tricks.sliding_window_view(voltage, 256)[::128]
+    window = get_window("hann", 256)
+    expected = np.fft.rfft((frames - frames.mean(axis=1, keepdims=True)) * window, n=512)
+    np.testing.assert_allclose(result.spectrum, expected.T / window.sum(), atol=1e-15, rtol=1e-13)
+
+
+@pytest.mark.parametrize("flag", [False, 1, np.bool_(True)])
+def test_stft_result_requires_explicit_detrend_metadata(flag: bool) -> None:
+    result = _default_stft(_sine_record())
+    with pytest.raises(STFTConfigurationError, match="detrend_applied must be True"):
+        replace(result, detrend_applied=flag)
 
 
 def test_nonuniform_record_is_rejected_with_sampling_and_source_context() -> None:
@@ -250,7 +268,7 @@ def test_result_arrays_are_detached_and_entire_base_chains_are_immutable() -> No
         source_path=None,
         scaling="spectrum",
         is_one_sided=True,
-        detrend_applied=False,
+        detrend_applied=True,
         boundary_padding_applied=False,
     )
 

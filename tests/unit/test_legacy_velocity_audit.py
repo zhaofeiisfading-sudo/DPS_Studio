@@ -243,7 +243,7 @@ def test_competing_band_counts_short_window_wrong_branch_frames() -> None:
     assert short_wrong > baseline_wrong
 
 
-def test_development_estimator_matches_current_core_subbin_baseline() -> None:
+def test_development_estimator_and_demeaned_core_share_frame_centers() -> None:
     signal = generate_synthetic_signal(
         "constant",
         sample_rate_hz=40.0e9,
@@ -272,12 +272,10 @@ def test_development_estimator_matches_current_core_subbin_baseline() -> None:
     refined = refine_peak_ridge_subbin(stft, ridge)
 
     assert np.allclose(direct.time_s, refined.time_s, rtol=0.0, atol=1.0e-18)
-    assert np.allclose(
-        direct.frequency_hz,
-        refined.refined_frequency_hz,
-        rtol=0.0,
-        atol=1.0e-6,
-    )
+    # The audit estimator uses a plain FFT. This tone is well above DC,
+    # where frame demeaning changes the fitted peak by less than 1 kHz.
+    delta_hz = np.abs(direct.frequency_hz - refined.refined_frequency_hz)
+    assert 1.0e-6 < float(np.max(delta_hz)) < 1.0e3
     assert np.allclose(np.diff(direct.time_s), 3.2e-9, rtol=0.0, atol=1.0e-18)
 
 
@@ -293,30 +291,33 @@ def test_real_production_baseline_and_task008_fingerprints_are_unchanged() -> No
     snapshot, _ = production_snapshot(loaded.records, source_sha256=raw_hash)
 
     assert raw_hash == EXPECTED_RAW_SHA256
+    # The window-mean control reproduces the earlier coarse bins on both
+    # channels. STFT coefficients, sub-bin fits and derived diagnostics change.
     expected = {
         "pdv_channel_1": {
-            "stft": "b2e2ee32ef32f34935f76aeb1880b0e60641f22b76ff20bd1fcabf179cbb5d3b",
+            "stft": "7b2a6950d69fd62e0b5a75e74e87ec4c303bd57ba06968c1afe45d5e9d2d025a",
             "ridge": "ecc18d273bcb38b1daa818efa5c1830d7be0d572e834787a7950a85de7963214",
-            "refined": "48379de47c0845f6d318ba2d05a1eddc7bd106f1694650c7a77bf47af243c0a5",
-            "velocity": "9c322e7982787fab38a9ae4c18129c6ac368b13d57232d7316a8d8448b9d5b9a",
-            "display": "719299bc4d85f9d4f452f9412a7add44aeb3314a1237f04d6a57b56b835bf181",
-            "quality": "ea0bd4661b243725a3c07ad9e16b9684642033e978cecb727084ebf544679b9c",
-            "continuity": "9564848c7e4b4a5d6475fb69c7898658827fa095dff3e11bb517104b9769c635",
-            "related": "91dd99061ab7b01e40a625ab3fa66a37deb0c48f1a97ed0a323fbc3cecb4eb36",
+            "refined": "ed78933731ce8067028571934f3c48c48485192505f7d0c03e962390e9225448",
+            "velocity": "a85e218d6b601df2e42ff034e3cdbdf1e17679356a519bd0d0f840884ede1ac0",
+            "display": "0ebbd3708f8b04dad9e28a369e6d5b256592f6dd77cfd682d537c48f3fbccae9",
+            "quality": "4eeba5373e78a4c7344b1d3f68c56e4597fafd8199b88df61267ca5e86a98c29",
+            "continuity": "dbaf768a34d44dcd5ae4fc8b86eb2857b160a81457315fbe7bde69cf2a5cb41a",
+            "related": "a46ca3f29fe2a995a585bd7d1e8c17b43dfaa48624696ebba6bf424ce78aa715",
         },
         "pdv_channel_2": {
-            "stft": "96a5c3d5b9155ad0ef4b919e0d381dc2a2ef6bb7b2b41054e6208b323d4ce8d2",
+            "stft": "6f91b651a5fa3f5670d2f8cdf7519d312c110dab9ff55fe72798c38f44bf5275",
             "ridge": "2cee1e2bd6909843f63691e39de8b923ffb9f1444b72d10bed71a1cc4cc1e084",
-            "refined": "04c6f2811b03cb02dd3d8c1272de68cb0cb6920cbab591e1d49f6479bae5b8f8",
-            "velocity": "3ccf592ae432a34049617a290f4c301aa64f5513801bce7bd2d3527f8271be18",
-            "display": "2ccb2d6916b99e86bc1d5c56d9052687817b27482baee749e9d2a04c4de3f757",
-            "quality": "c7b0a7f0f3027670afce07b9eceeff60a760915653d271c99b3741ebe1f920b2",
-            "continuity": "bf8f6ce2ed1e290badd2164472f8c8bae5a296767edfd84dc936d75690c31756",
-            "related": "5176b2a99f84857a7277c7254df3b293dbc8509f5ef56ee2cfef350f5668c800",
+            "refined": "0fc9dfae4807906c9829ec8dc9d1575b75ef2fbfedd4c0403fb44f7be259c349",
+            "velocity": "7e098bb731c010f47d7953434d9285c527f7a32bf7cc643913265d71a40c8186",
+            "display": "b4a37d85b12a4cca8ba2ef6eac08969924de239ddf90223b4b9d1cd520acbc64",
+            "quality": "c7823b94b9293b94e6bb01be5cf08d58b2ebf4f0444bd2fc07e8ee84cb9a8844",
+            "continuity": "e261a8364904253c6fa7681bea52a0991dce6b52ca9937e0447f14e186dd5b15",
+            "related": "b2ff7d6b3255b45d63220c5d23956265f62e7ae7ce710aed66f217892d61efdc",
         },
     }
     for channel_name, hashes in expected.items():
         production = snapshot["task001_to_task007"][channel_name]
+        assert production["stft_result"]["detrend_applied"] is True
         assert production["stft_result"]["spectrum"]["data_sha256"] == hashes["stft"]
         assert production["ridge_result"]["frequency_hz"]["data_sha256"] == hashes[
             "ridge"

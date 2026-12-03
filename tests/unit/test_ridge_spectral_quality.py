@@ -48,7 +48,7 @@ def _inputs(
         source_path=source_path,
         scaling="spectrum",
         is_one_sided=True,
-        detrend_applied=False,
+        detrend_applied=True,
         boundary_padding_applied=False,
     )
 

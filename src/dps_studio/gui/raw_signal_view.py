@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
 from dps_studio.core.models import SignalRecord
 from dps_studio.gui.icons import vector_icon
 from dps_studio.gui.plot_chrome import (
-    PlotActionButton, PlotCrosshairHud, PlotSelector, add_plot_toolbar, style_plot_widget,
+    PlotActionButton, PlotCrosshairHud, PlotSelector, add_plot_legend, add_plot_toolbar,
+    style_plot_widget,
 )
 
 
@@ -72,7 +73,7 @@ class RawSignalView(QWidget):
         self.hud = PlotCrosshairHud(self.plot_widget, lambda x, y: f"t = {x:.6g} μs · V = {y:.5g} mV")
         self.crosshair_readout_label = self.hud.crosshair_readout_label
         controls.addWidget(self.crosshair_readout_label)
-        self.plot_widget.addLegend(offset=(12, 12))
+        add_plot_legend(self.plot_widget)
         self.plot_widget.setMouseEnabled(x=True, y=True)
         self.plot_widget.setToolTip(self.tr("滚轮缩放，拖动平移；蓝色边界限定分析范围。"))
         self.analysis_region = pg.LinearRegionItem(
@@ -147,7 +148,7 @@ class RawSignalView(QWidget):
         self.dataset_badge.setVisible(bool(records))
         self.plot_widget.clear()
         self.hud.reinstall()
-        self.plot_widget.addLegend(offset=(12, 12))
+        add_plot_legend(self.plot_widget)
         self.plot_widget.addItem(self.analysis_region)
         self._curves.clear()
         self.channel_combo.blockSignals(True)

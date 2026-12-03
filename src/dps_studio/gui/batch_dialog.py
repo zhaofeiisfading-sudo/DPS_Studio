@@ -192,6 +192,7 @@ class BatchAnalysisDialog(QDialog):
         progress_row = QHBoxLayout()
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("batchProgressBar")
+        self.progress_bar.setTextVisible(False)
         self.progress_bar.setRange(0, 1)
         self.progress_bar.setValue(0)
         self.status_label = QLabel(self.tr("就绪。"))

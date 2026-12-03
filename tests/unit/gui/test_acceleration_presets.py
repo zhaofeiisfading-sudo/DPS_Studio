@@ -189,8 +189,21 @@ def test_switch_to_missing_source_clears_derivative(
                              relative_db_floor=-60, available_channel_names=tuple(analyses))
         view.select_result_target("guided", "pdv_channel_1")
         _assert_curve(view, analyses["pdv_channel_1"])
+        # TASK-042: a channel absent from Guided falls back to its Automatic
+        # result; the stale channel-1 derivative must never remain on screen.
         view.channel_combo.setCurrentIndex(view.channel_combo.findData("pdv_channel_2"))
+        assert view.result_source == "automatic"
+        _assert_curve(view, analyses["pdv_channel_2"])
+        # A channel absent from both sources still clears the derivative.
+        view.set_result_sets({"pdv_channel_1": analyses["pdv_channel_1"]},
+                             {"pdv_channel_1": analyses["pdv_channel_1"]},
+                             relative_db_floor=-60, available_channel_names=tuple(analyses))
+        view.select_result_target("guided", "pdv_channel_1")
+        _assert_curve(view, analyses["pdv_channel_1"])
+        view.channel_combo.setCurrentIndex(view.channel_combo.findData("pdv_channel_2"))
+        assert view.result_source == "guided"
         assert view.acceleration_curve is None
+        assert not view.source_notice.isHidden()
     finally:
         window.close()
         qapp.processEvents()

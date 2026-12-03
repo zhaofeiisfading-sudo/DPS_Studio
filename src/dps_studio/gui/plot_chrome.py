@@ -17,7 +17,13 @@ from shiboken6 import Shiboken
 from dps_studio.gui.icons import vector_icon
 
 
-def style_plot_widget(plot_widget: Any, *, grid_alpha: float = 0.16) -> None:
+PLOT_AXIS_COLOR = "#A1A1AA"
+PLOT_TEXT_COLOR = "#52525B"
+PLOT_GRID_ALPHA = 0.11
+
+
+def style_plot_widget(plot_widget: Any, *, grid_alpha: float = PLOT_GRID_ALPHA) -> None:
+    """Quiet instrument chrome: hairline axes, muted labels and a faint grid."""
     plot_widget.setAcceptDrops(False)
     viewport = plot_widget.viewport()
     if viewport is not None:
@@ -27,10 +33,21 @@ def style_plot_widget(plot_widget: Any, *, grid_alpha: float = 0.16) -> None:
     font.setPointSize(9)
     for name in ("bottom", "left"):
         axis = plot_widget.getAxis(name)
-        axis.setPen("#475569")
-        axis.setTextPen("#475569")
-        axis.setStyle(tickFont=font)
+        axis.setPen(PLOT_AXIS_COLOR)
+        axis.setTextPen(PLOT_TEXT_COLOR)
+        axis.setStyle(tickFont=font, tickTextOffset=6)
     plot_widget.showGrid(x=True, y=True, alpha=grid_alpha)
+
+
+def add_plot_legend(plot_widget: Any) -> Any:
+    """Add a compact, legible legend on light and dark (spectrogram) canvases."""
+    return plot_widget.addLegend(
+        offset=(12, 12),
+        brush=pg.mkBrush(255, 255, 255, 225),
+        pen=pg.mkPen("#E4E4E7"),
+        labelTextColor="#3F3F46",
+        verSpacing=-2,
+    )
 
 
 def create_plot_toolbar() -> QHBoxLayout:
@@ -223,8 +240,8 @@ class PlotCrosshairHud(QObject):
         self._plot = plot_widget
         self._formatter = formatter
         self.crosshair_readout_label = _HudReadout(width_sample)
-        color = QColor("#64748b")
-        color.setAlpha(110)
+        color = QColor("#71717A")
+        color.setAlpha(120)
         pen = pg.mkPen(color, width=1.0, style=Qt.PenStyle.DashLine)
         self.lines = tuple(pg.InfiniteLine(angle=angle, movable=False, pen=pen) for angle in (90, 0))
         for line in self.lines:

@@ -124,7 +124,6 @@ from dps_studio.gui.analysis_session import (
 )
 from dps_studio.gui.advanced_parameters_dialog import AdvancedParametersDialog
 from dps_studio.gui.batch_dialog import BatchAnalysisDialog
-from dps_studio.gui.overview_view import OverviewQuadView
 from dps_studio.gui.data_controller import DataImportController, SignalLoadRequest
 from dps_studio.gui.display_preferences import DisplayPreferences
 from dps_studio.gui.feedback_dialog import FeedbackDialog
@@ -156,7 +155,7 @@ from dps_studio.gui.update_dialog import (
     UpdateDialog, UpdateThread, auto_check_enabled, check_operation, skip_automatic_update_check,
 )
 from dps_studio.gui.window_preset_editor import WindowPresetEditor, window_preset_path
-from dps_studio.gui.styles import configure_action_button_cursors
+from dps_studio.gui.styles import configure_action_button_cursors, set_field_state
 from dps_studio.gui.workstation import ElidedLabel, WorkflowNavigation
 from dps_studio.runtime_paths import application_resource_root, user_settings_path
 from dps_studio.updates import UpdateCheck
@@ -341,7 +340,6 @@ class MainWindow(QMainWindow):
         self._sync_export_time_origin_controls()
         self.raw_signal_view.set_records(result.records)
         self.raw_signal_view.analysis_region.setVisible(True)
-        self.overview_view.set_records(self._session.records)
         range_start, range_end = self._session.data_bounds_s()
         self.analysis_range_panel.set_data_bounds(range_start, range_end)
         self._populate_data_summary(result)
@@ -475,7 +473,6 @@ class MainWindow(QMainWindow):
         self._sync_preprocessing_controls()
         if self._session.raw_records:
             self.raw_signal_view.set_records(self._session.records)
-            self.overview_view.set_records(self._session.records)
         self._validate_current_parameters()
         self._sync_velocity_correction_controls()
         self._sync_export_time_origin_controls()
@@ -770,8 +767,6 @@ class MainWindow(QMainWindow):
         self.science_tabs.addTab(self.comparison_view, self.tr("结果比较"))
         self.acceleration_view = AccelerationView()
         self.science_tabs.insertTab(4, self.acceleration_view, self.tr("加速度曲线"))
-        self.overview_view = OverviewQuadView()
-        self.science_tabs.addTab(self.overview_view, self.tr("四视图"))
         self._last_science_view: QWidget = self.raw_signal_view
 
         self.parameter_panel = QWidget()
@@ -811,7 +806,9 @@ class MainWindow(QMainWindow):
         self.workspace_splitter.setSizes(list(_DEFAULT_WORKSPACE_SIZES))
         workspace = QWidget()
         layout = QVBoxLayout(workspace)
-        layout.setContentsMargins(8, 0, 8, 6)
+        # 6 px gutters repay the plot card's 1 px side borders, so the
+        # science page keeps at least its pre-card width at 1024 x 640.
+        layout.setContentsMargins(6, 0, 6, 6)
         layout.setSpacing(6)
         layout.addWidget(self.workflow_navigation)
         layout.addWidget(self.workspace_splitter, 1)
@@ -965,8 +962,8 @@ class MainWindow(QMainWindow):
         self.preprocess_filter_combo = QComboBox()
         self.preprocess_filter_combo.setObjectName("preprocessFilterCombo")
         for f_val, f_label in (
-            (PreprocessFilterType.NONE.value, self.tr("无（原始信号）")),
-            (PreprocessFilterType.DEMEAN.value, self.tr("去直流均值")),
+            (PreprocessFilterType.NONE.value, self.tr("无附加滤波（STFT 默认逐窗去均值）")),
+            (PreprocessFilterType.DEMEAN.value, self.tr("整段去直流均值")),
             (PreprocessFilterType.HIGHPASS.value, self.tr("高通滤波")),
             (PreprocessFilterType.LOWPASS.value, self.tr("低通滤波")),
             (PreprocessFilterType.BANDPASS.value, self.tr("带通滤波")),
@@ -1011,7 +1008,10 @@ class MainWindow(QMainWindow):
         preproc_buttons.addWidget(self.apply_preprocess_button)
         preproc_buttons.addWidget(self.reset_preprocess_button)
         self.preprocess_section.body_layout.addLayout(preproc_buttons)
-        self.preprocess_status_label = self._notice(self.tr("当前：未启用滤波（原始波形）"))
+        self.preprocess_filter_combo.setToolTip(
+            self.tr("STFT 始终对每个分析窗口去均值；此处仅选择额外的整段信号滤波。")
+        )
+        self.preprocess_status_label = self._notice(self._inactive_preprocess_status())
         self.preprocess_status_label.setObjectName("preprocessStatusLabel")
         self.preprocess_section.body_layout.addWidget(self.preprocess_status_label)
         data_layout.addWidget(self.preprocess_section)
@@ -1104,7 +1104,6 @@ class MainWindow(QMainWindow):
         guided_layout.addWidget(
             self.guided_ridge_panel
         )
-        guided_panel_layout.addWidget(self._notice(self.tr("在时频图上编辑上、下边界。")))
         guided_form = QFormLayout()
         self.guided_channel_label = QLabel("—")
         self.guided_channel_label.setObjectName("guidedCurrentChannel")
@@ -1139,27 +1138,46 @@ class MainWindow(QMainWindow):
         )
         guided_form.addRow(self.tr("边界控制点范围"), self.guided_range_label)
         guided_panel_layout.addLayout(guided_form)
+        boundary_tooltip = self.tr(
+            "无边界时从左到右单击绘制；已有边界时直接调整其控制点。"
+            "再次点击本按钮或按 Enter 完成。"
+        )
+        redraw_tooltip = self.tr("清空该边界的控制点并从头绘制；完成前可随时取消。")
         self.edit_upper_boundary_button = QPushButton(self.tr("编辑上边界"))
         self.edit_upper_boundary_button.setObjectName("editUpperBoundaryButton")
-        self.edit_upper_boundary_button.setToolTip(
-            self.tr(
-                "从左到右点击控制点；再次点击本按钮、Enter 或运行时完成编辑。"
-            )
-        )
-        guided_panel_layout.addWidget(self.edit_upper_boundary_button)
+        self.edit_upper_boundary_button.setToolTip(boundary_tooltip)
+        self.redraw_upper_boundary_button = QPushButton(self.tr("重绘"))
+        self.redraw_upper_boundary_button.setObjectName("redrawUpperBoundaryButton")
+        self.redraw_upper_boundary_button.setToolTip(redraw_tooltip)
+        self.redraw_upper_boundary_button.setAccessibleName(self.tr("重绘上边界"))
+        self.redraw_upper_boundary_button.setProperty("variant", "ghost")
         self.edit_lower_boundary_button = QPushButton(self.tr("编辑下边界"))
         self.edit_lower_boundary_button.setObjectName("editLowerBoundaryButton")
-        self.edit_lower_boundary_button.setToolTip(
-            self.edit_upper_boundary_button.toolTip()
-        )
-        guided_panel_layout.addWidget(self.edit_lower_boundary_button)
+        self.edit_lower_boundary_button.setToolTip(boundary_tooltip)
+        self.redraw_lower_boundary_button = QPushButton(self.tr("重绘"))
+        self.redraw_lower_boundary_button.setObjectName("redrawLowerBoundaryButton")
+        self.redraw_lower_boundary_button.setToolTip(redraw_tooltip)
+        self.redraw_lower_boundary_button.setAccessibleName(self.tr("重绘下边界"))
+        self.redraw_lower_boundary_button.setProperty("variant", "ghost")
+        for edit_button, redraw_button in (
+            (self.edit_upper_boundary_button, self.redraw_upper_boundary_button),
+            (self.edit_lower_boundary_button, self.redraw_lower_boundary_button),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            row.addWidget(edit_button, 3)
+            row.addWidget(redraw_button, 1)
+            guided_panel_layout.addLayout(row)
         self.draw_corridor_button = self.edit_upper_boundary_button
         edit_buttons = QHBoxLayout()
+        edit_buttons.setSpacing(6)
         self.undo_corridor_button = QPushButton(self.tr("撤销上一点"))
         self.undo_corridor_button.setObjectName("undoLastCorridorPointButton")
+        self.undo_corridor_button.setProperty("variant", "ghost")
         edit_buttons.addWidget(self.undo_corridor_button)
         self.clear_corridor_button = QPushButton(self.tr("清除人工范围"))
         self.clear_corridor_button.setObjectName("clearRidgeCorridorButton")
+        self.clear_corridor_button.setProperty("variant", "ghost")
         edit_buttons.addWidget(self.clear_corridor_button)
         guided_panel_layout.addLayout(edit_buttons)
         self.run_guided_button = QPushButton(self.tr("运行人工范围分析"))
@@ -1712,6 +1730,9 @@ class MainWindow(QMainWindow):
         self.ridge_view.search_region_changed.connect(
             self._ridge_search_region_graphically_changed
         )
+        self.ridge_view.result_source_selected.connect(
+            self._ridge_result_source_selected
+        )
         corridor_controller = self.spectrogram_view.corridor_controller
         corridor_controller.constraint_changed.connect(
             self._ridge_constraint_changed
@@ -1741,6 +1762,12 @@ class MainWindow(QMainWindow):
         )
         self.edit_lower_boundary_button.clicked.connect(
             self._edit_lower_boundary
+        )
+        self.redraw_upper_boundary_button.clicked.connect(
+            lambda _checked=False: self._redraw_manual_boundary("upper")
+        )
+        self.redraw_lower_boundary_button.clicked.connect(
+            lambda _checked=False: self._redraw_manual_boundary("lower")
         )
         self.undo_corridor_button.clicked.connect(self._undo_corridor_point)
         self.clear_corridor_button.clicked.connect(self._clear_current_corridor)
@@ -1801,6 +1828,8 @@ class MainWindow(QMainWindow):
         for view in (self.spectrogram_view, self.ridge_view, self.velocity_view,
                      self.acceleration_view, self.comparison_view):
             view.plot_widget.scene().sigMouseMoved.connect(self._result_cursor_moved)
+        self.ridge_view.channel_selection_changed.connect(self._channel_changed)
+        self.velocity_view.channel_selection_changed.connect(self._channel_changed)
         self.acceleration_view.channel_selection_changed.connect(self._channel_changed)
 
     def _spectrogram_colormap_changed(self, name: str) -> None:
@@ -1819,6 +1848,14 @@ class MainWindow(QMainWindow):
             channel = previous.channel_combo.currentData()
             if isinstance(channel, str) and view.select_result_target(previous.result_source, channel):
                 view.plot_widget.setXRange(*previous.plot_widget.viewRange()[0], padding=0)
+        spectral = (SpectrogramView, RidgeView)
+        if previous is not view and isinstance(previous, spectral) and isinstance(view, spectral):
+            # Keep the STFT and Ridge views on one channel so Guided edits and
+            # their results are always read against the same record.
+            channel = previous.channel_combo.currentData()
+            index = view.channel_combo.findData(channel) if isinstance(channel, str) else -1
+            if index >= 0 and index != view.channel_combo.currentIndex():
+                view.channel_combo.setCurrentIndex(index)
         if isinstance(view, (RawSignalView, SpectrogramView, RidgeView, *kinematic)):
             self._channel_changed(view.channel_combo.currentText() or "—")
         controller = self.spectrogram_view.corridor_controller
@@ -1834,8 +1871,6 @@ class MainWindow(QMainWindow):
         elif view in (self.spectrogram_view, self.ridge_view):
             row = 1
         elif view is self.velocity_view and self.workflow_navigation.currentRow() == 3:
-            return
-        elif view is self.overview_view:
             return
         else:
             row = 2
@@ -1863,7 +1898,6 @@ class MainWindow(QMainWindow):
         )
         self.spectrogram_view.set_colormap(normalized)
         self.ridge_view.set_colormap(normalized)
-        self.overview_view.set_colormap(normalized)
 
     def _analysis_boundary_hovered(self, hovered: bool) -> None:
         message = self.tr("拖动以调整分析范围")
@@ -2218,7 +2252,6 @@ class MainWindow(QMainWindow):
         self._sync_preprocessing_controls()
         if self._session.raw_records:
             self.raw_signal_view.set_records(self._session.records)
-            self.overview_view.set_records(self._session.records)
         self._validate_current_parameters()
         self._clear_result_presentation(self.tr("已导入参数配置。")) 
         self._sync_workflow_state_after_invalidation()
@@ -2901,10 +2934,11 @@ class MainWindow(QMainWindow):
     def _set_parameter_validation_state(self, valid: bool, message: str) -> None:
         self.parameter_error_label.setText(message)
         self.parameter_error_label.setVisible(not valid)
+        # The app style draws the red field border; the text turns red as well.
         style = (
             ""
             if valid
-            else "QComboBox, QAbstractSpinBox { border: 1px solid #c62828; }"
+            else "QComboBox, QAbstractSpinBox { color: #c62828; }"
         )
         for control in (
             self.vacuum_wavelength_spin,
@@ -2917,6 +2951,7 @@ class MainWindow(QMainWindow):
             self.maximum_frequency_spin,
         ):
             control.setStyleSheet(style)
+            set_field_state(control, None if valid else "error")
 
     def _show_custom_profile_state(self, base_profile: AnalysisProfile) -> None:
         blocker = QSignalBlocker(self.profile_combo)
@@ -2999,7 +3034,6 @@ class MainWindow(QMainWindow):
         )
         if self._session.analysis_range == previous_range:
             return
-        self.overview_view.set_analysis_range((start_time_s, end_time_s))
         self._workflow_state = WorkflowState.RANGE_DEFINED
         self._clear_result_presentation(
             self.tr("范围已更新，请重新计算。")
@@ -3251,12 +3285,32 @@ class MainWindow(QMainWindow):
             user_initiated=True,
         )
 
+    def _ridge_result_source_selected(self, source: str) -> None:
+        """Mirror an explicit Step 2 Ridge source choice in the extraction mode.
+
+        Only a user's own selection in the Ridge view is mirrored, and only
+        while Step 2 is active; automatic channel fallbacks never change it.
+        """
+        if self.workflow_navigation.currentRow() != 1:
+            return
+        mode = (
+            RidgeExtractionMode.GUIDED
+            if source == "guided"
+            else RidgeExtractionMode.AUTOMATIC
+        )
+        if mode is self._session.ridge_extraction_mode:
+            return
+        if mode is RidgeExtractionMode.GUIDED and not self.guided_mode_radio.isEnabled():
+            return
+        self._set_ridge_extraction_mode(mode, show_guided_view=False)
+
     def _set_ridge_extraction_mode(
         self,
         mode: RidgeExtractionMode,
         *,
         sync_button: bool = True,
         user_initiated: bool = False,
+        show_guided_view: bool = True,
     ) -> None:
         """Synchronize mode buttons, session model, and visible parameter group."""
         if sync_button:
@@ -3278,8 +3332,10 @@ class MainWindow(QMainWindow):
         self.guided_ridge_panel.setVisible(guided)
         controller = self.spectrogram_view.corridor_controller
         controller.set_manual_region_visible(guided)
-        if guided:
+        if guided and show_guided_view:
             self._show_guided_controls()
+        elif guided:
+            self._sync_guided_panel()
         else:
             controller.cancel_drawing()
             self._sync_guided_panel()
@@ -3331,6 +3387,7 @@ class MainWindow(QMainWindow):
         self._edit_manual_boundary("lower")
 
     def _edit_manual_boundary(self, boundary: str) -> None:
+        """Draw a missing boundary or adjust the vertices of an existing one."""
         controller = self.spectrogram_view.corridor_controller
         if controller.drawing and controller.active_boundary == boundary:
             controller.finish_drawing()
@@ -3341,6 +3398,24 @@ class MainWindow(QMainWindow):
             controller.begin_boundary("upper")
         else:
             controller.begin_boundary("lower")
+        self._sync_guided_panel()
+
+    def _redraw_manual_boundary(self, boundary: str) -> None:
+        """Start a deliberate from-scratch polyline, or cancel the one in progress."""
+        controller = self.spectrogram_view.corridor_controller
+        if (
+            controller.drawing
+            and controller.active_boundary == boundary
+            and controller.edit_mode == "draw"
+        ):
+            controller.cancel_drawing()
+            self._sync_guided_panel()
+            return
+        self.science_tabs.setCurrentWidget(self.spectrogram_view)
+        if boundary == "upper":
+            controller.begin_boundary("upper", redraw=True)
+        else:
+            controller.begin_boundary("lower", redraw=True)
         self._sync_guided_panel()
 
     def _clear_current_corridor(self) -> None:
@@ -3425,7 +3500,9 @@ class MainWindow(QMainWindow):
 
     def _corridor_drawing_state_changed(self, drawing: bool) -> None:
         self.spectrogram_view.set_search_band_handles_enabled(not drawing)
-        active = self.spectrogram_view.corridor_controller.active_boundary
+        controller = self.spectrogram_view.corridor_controller
+        active = controller.active_boundary
+        mode = controller.edit_mode
         self.edit_upper_boundary_button.setText(
             self.tr("完成上边界编辑")
             if drawing and active == "upper"
@@ -3436,6 +3513,26 @@ class MainWindow(QMainWindow):
             if drawing and active == "lower"
             else self.tr("编辑下边界")
         )
+        for kind, button in (
+            ("upper", self.redraw_upper_boundary_button),
+            ("lower", self.redraw_lower_boundary_button),
+        ):
+            button.setText(
+                self.tr("取消绘制")
+                if drawing and active == kind and mode == "draw"
+                else self.tr("重绘")
+            )
+        self.undo_corridor_button.setText(
+            self.tr("撤销上一步") if mode == "adjust" else self.tr("撤销上一点")
+        )
+        for button in (self.edit_upper_boundary_button, self.edit_lower_boundary_button):
+            button.setProperty(
+                "editing",
+                drawing
+                and active == ("upper" if button is self.edit_upper_boundary_button else "lower"),
+            )
+            button.style().unpolish(button)
+            button.style().polish(button)
         self._sync_guided_panel()
         self._apply_state()
 
@@ -3511,7 +3608,7 @@ class MainWindow(QMainWindow):
         elif controller.invalid_draft:
             status = self.tr("人工上下边界发生交叉，请调整后重新分析。")
         elif controller.drawing:
-            status = self.tr("正在编辑人工边界；控制点需从左到右添加。")
+            status = controller.instructions()
         elif channel_name is not None and self._session.guided_result_is_stale(
             channel_name
         ):
@@ -3541,6 +3638,7 @@ class MainWindow(QMainWindow):
             corridors=self._session.ridge_constraints,
             relative_db_floor=configuration.relative_db_floor,
             fit_view=not preserve_view,
+            available_channel_names=tuple(self._session.records),
         )
         self.velocity_view.set_result_sets(
             self._session.channel_analyses,
@@ -3560,12 +3658,6 @@ class MainWindow(QMainWindow):
         self.comparison_view.set_result_sets(
             self._session.channel_analyses,
             guided,
-        )
-        self.overview_view.set_result_sets(
-            self._session.channel_analyses,
-            guided,
-            relative_db_floor=configuration.relative_db_floor,
-            available_channel_names=tuple(self._session.records),
         )
 
     def _guided_validation_error(self, channel_name: str | None = None) -> str | None:
@@ -4015,10 +4107,6 @@ class MainWindow(QMainWindow):
             self._session.stft_results,
             relative_db_floor=configuration.relative_db_floor,
         )
-        self.overview_view.set_stft_results(
-            self._session.stft_results,
-            relative_db_floor=configuration.relative_db_floor,
-        )
         self._had_computed_results_for_loaded_data = True
         self.stale_result_banner.hide()
         self.spectrogram_view.set_corridors(self._session.ridge_constraints)
@@ -4042,16 +4130,16 @@ class MainWindow(QMainWindow):
         valid_guided = self._session.valid_guided_channel_analyses
         self._sync_workflow_state_from_capabilities()
         self._refresh_result_source_views()
-        ridge_guided_index = self.ridge_view.result_source_combo.findData("guided")
-        velocity_guided_index = self.velocity_view.result_source_combo.findData(
-            "guided"
-        )
-        if ridge_guided_index >= 0:
-            self.ridge_view.result_source_combo.setCurrentIndex(ridge_guided_index)
-        if velocity_guided_index >= 0:
-            self.velocity_view.result_source_combo.setCurrentIndex(
-                velocity_guided_index
-            )
+        # Show the channel that was just analyzed in its Guided result, so a
+        # second channel's run never lands on a blank or unrelated plot.
+        target_channel = next(iter(analyses), None)
+        for result_view in (self.ridge_view, self.velocity_view, self.acceleration_view):
+            if target_channel is not None and result_view.has_result("guided", target_channel):
+                result_view.select_result_target("guided", target_channel)
+                continue
+            guided_index = result_view.result_source_combo.findData("guided")
+            if guided_index >= 0:
+                result_view.result_source_combo.setCurrentIndex(guided_index)
         self.quality_summary.set_analyses(valid_guided)
         self.analysis_status_label.setText(
             (
@@ -4512,7 +4600,6 @@ class MainWindow(QMainWindow):
         self.velocity_view.clear_results()
         self.acceleration_view.clear_results()
         self.comparison_view.clear_results()
-        self.overview_view.clear_stft_and_results()
         self.analysis_range_panel.clear_detected_candidates()
         self.quality_summary.clear_results(reason)
         self.action_export.setEnabled(False)
@@ -4532,12 +4619,6 @@ class MainWindow(QMainWindow):
         self.velocity_view.clear_results()
         self.acceleration_view.clear_results()
         self.comparison_view.clear_results()
-        self.overview_view.clear_stft_and_results()
-        if self._session.stft_valid and self._session.run_configuration is not None:
-            self.overview_view.set_stft_results(
-                self._session.stft_results,
-                relative_db_floor=self._session.run_configuration.relative_db_floor,
-            )
         self.analysis_range_panel.clear_detected_candidates()
         self.quality_summary.clear_results(reason)
         self.analysis_status_label.setText(reason)
@@ -4678,7 +4759,13 @@ class MainWindow(QMainWindow):
             else:
                 item.setFlags(flags & ~Qt.ItemFlag.ItemIsEnabled)
                 item.setToolTip(unavailable_tooltip)
-        tab_availability = (loaded, result_ready, result_ready, result_ready, result_ready, loaded)
+        tab_availability = (loaded, result_ready, result_ready, result_ready, result_ready)
+        current_tab = self.science_tabs.currentIndex()
+        if 1 <= current_tab <= len(tab_availability) and not tab_availability[current_tab - 1]:
+            # Qt would otherwise jump to whichever later tab is still enabled.
+            self.science_tabs.setCurrentWidget(
+                self.spectrogram_view if loaded else self.raw_signal_view
+            )
         for tab_index, enabled in enumerate(tab_availability, start=1):
             self.science_tabs.setTabEnabled(tab_index, enabled)
             self.science_tabs.setTabToolTip(
@@ -4735,6 +4822,25 @@ class MainWindow(QMainWindow):
         self.guided_mode_radio.setToolTip(guided_tooltip)
         self.edit_upper_boundary_button.setEnabled(can_use_guided)
         self.edit_lower_boundary_button.setEnabled(can_use_guided)
+        corridor_controller = self.spectrogram_view.corridor_controller
+        for kind, redraw_button in (
+            ("upper", self.redraw_upper_boundary_button),
+            ("lower", self.redraw_lower_boundary_button),
+        ):
+            redrawing = (
+                corridor_controller.drawing
+                and corridor_controller.active_boundary == kind
+                and corridor_controller.edit_mode == "draw"
+            )
+            redraw_button.setEnabled(
+                can_use_guided
+                and (
+                    redrawing
+                    or corridor_controller.has_confirmed_boundary(
+                        "upper" if kind == "upper" else "lower"
+                    )
+                )
+            )
         self.undo_corridor_button.setEnabled(
             can_use_guided
             and (
@@ -5065,12 +5171,21 @@ class MainWindow(QMainWindow):
         self.preprocess_median_spin.setValue(cfg.median_kernel_samples)
         del blockers
         if cfg.is_active:
+            mode_index = self.preprocess_filter_combo.findData(cfg.filter_type.value)
+            mode_name = (
+                self.preprocess_filter_combo.itemText(mode_index)
+                if mode_index >= 0
+                else cfg.filter_type.value
+            )
             self.preprocess_status_label.setText(
-                self.tr("当前已启用：{mode}（不修改原始文件）").format(mode=cfg.filter_type.value)
+                self.tr("当前已启用：{mode}（不修改原始文件）").format(mode=mode_name)
             )
         else:
-            self.preprocess_status_label.setText(self.tr("当前：未启用滤波（原始波形）"))
+            self.preprocess_status_label.setText(self._inactive_preprocess_status())
         self._update_preprocess_field_states()
+
+    def _inactive_preprocess_status(self) -> str:
+        return self.tr("当前：无附加滤波；STFT 逐窗去均值。")
 
     def _build_preprocessing_config_from_controls(self) -> SignalPreprocessingConfig:
         self._normalize_preprocess_median()
@@ -5121,7 +5236,6 @@ class MainWindow(QMainWindow):
                     r_start, r_end = self._session.data_bounds_s()
             self.raw_signal_view.set_analysis_region_s(r_start, r_end)
             self.analysis_range_panel.confirm_range_s(r_start, r_end)
-            self.overview_view.set_records(self._session.records, (r_start, r_end))
             self._clear_result_presentation(reset_reason)
             self._sync_workflow_state_after_invalidation()
         self._append_log(log_message)

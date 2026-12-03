@@ -25,7 +25,7 @@ def compute_stft(
     nfft: int | None = None,
     window_name: str = "hann",
 ) -> STFTResult:
-    """Compute a reproducible, one-sided STFT for one uniform signal record."""
+    """Compute a one-sided STFT after subtracting the mean of each frame."""
     if not isinstance(record, SignalRecord):
         raise STFTConfigurationError(
             "record must be a SignalRecord instance; "
@@ -79,7 +79,7 @@ def compute_stft(
             nperseg=validated_window_length,
             noverlap=validated_overlap,
             nfft=resolved_nfft,
-            detrend=False,
+            detrend="constant",
             return_onesided=True,
             boundary=None,
             padded=False,
@@ -109,7 +109,7 @@ def compute_stft(
         source_metadata=record.metadata,
         scaling="spectrum",
         is_one_sided=True,
-        detrend_applied=False,
+        detrend_applied=True,
         boundary_padding_applied=False,
     )
 

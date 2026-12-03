@@ -38,6 +38,7 @@ from dps_studio.core.io import (
 from dps_studio.gui.data_controller import ChannelImportSpec, SignalLoadRequest
 from dps_studio.gui.icons import chevron_icon, vector_icon
 from dps_studio.gui.inspector_widgets import InspectorCard, StatusBanner
+from dps_studio.gui.styles import set_field_state
 
 
 _SIGNAL_SLOT_COUNT = 3
@@ -413,8 +414,12 @@ class ImportSettingsDialog(QDialog):
 
     @staticmethod
     def _mark_conflict(control: QSpinBox | QLineEdit, conflict: bool) -> None:
+        # Spin boxes are painted by the app style, which draws the red border
+        # from the field state; line edits keep a style-sheet border.
+        rule = "color: #c62828;" if isinstance(control, QSpinBox) else "border: 1px solid #c62828;"
         selector = "QSpinBox" if isinstance(control, QSpinBox) else "QLineEdit"
-        control.setStyleSheet(f"{selector} {{ border: 1px solid #c62828; }}" if conflict else "")
+        control.setStyleSheet(f"{selector} {{ {rule} }}" if conflict else "")
+        set_field_state(control, "error" if conflict else None)
 
     def _refresh_preview(
         self,

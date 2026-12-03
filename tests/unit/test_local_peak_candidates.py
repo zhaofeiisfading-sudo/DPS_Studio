@@ -30,7 +30,7 @@ def _stft(magnitudes: np.ndarray) -> STFTResult:
         source_path=Path("synthetic.csv"),
         scaling="spectrum",
         is_one_sided=True,
-        detrend_applied=False,
+        detrend_applied=True,
         boundary_padding_applied=False,
     )
 
