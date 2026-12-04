@@ -1,6 +1,6 @@
 # TASK-045 Production Core Velocity Alignment, UX Fixes & Dual Manuals Verification
 
-Baseline `main` at `cc6c93a7e15a421220a9840f7e61e87b33171715` (uncommitted working tree, not committed or packaged).
+Baseline `main` at `cc6c93a7e15a421220a9840f7e61e87b33171715`. Committed on `main` as `a2adc64` (TASK-045 core/GUI/manual changes) and `a5126d5` (restored `AnalysisRangePanel::自动` → `Auto` in `pdv_studio_en.qm`, `1011 finished, 0 unfinished`), then repackaged in-place as Windows `v0.2.2`.
 
 ## Summary of Fixes
 
@@ -35,3 +35,23 @@ Baseline `main` at `cc6c93a7e15a421220a9840f7e61e87b33171715` (uncommitted worki
 - **Full pytest suite**: `1085 passed in 267.88s` (0 failed, 0 errors, 0 warnings); targeted re-run after bottom-axis `mμs` fix: `12 passed in 23.69s` (`test_task045_fixes.py`, `test_task019a_interactions.py`, `test_task044_ux_fixes.py`).
 - **Ruff & strict mypy**: `ruff check` passed with 0 issues; `mypy --strict` passed with 0 issues across all 8 modified source files.
 - **Repository hygiene**: `python -B scripts/maintenance/check_repo_hygiene.py` exit `0` (`unexpected_root: 0`, `tracked_generated: 0`, `large_tracked: 0`, `duplicate_packages: 0`, `raw_copies_in_artifacts: 0`). `data/raw/` and `configs/` untouched.
+
+## Windows `v0.2.2` In-Place Repackaging & Release Verification (Authorized)
+
+- **Build command**: `D:\miniconda3\envs\dps-studio\python.exe -B scripts/build/build_windows_installer.py --output-root build/task045_windows_installer_v2 --release-root release/_task045_staging --analysis-smoke-input data/raw/20260607.csv` (clean source tree at commit `a5126d5`).
+- **Frozen `onedir` verification** (`build/task045_windows_installer_v2/onedir_verification/report.json`):
+  - Startup & real-data analysis smoke (`data/raw/20260607.csv`, input unchanged): `PASS`, `version: 0.2.2`, `packaged_files_unchanged_after_execution: true`.
+  - Frozen GUI & CLI (`pdv 0.2.2`) `continuous_csv_parity`: exact match on both channels (`pdv_channel_1`: 620 rows, `pdv_channel_2`: 620 rows), `display_mode: "direct_stft_ridge"`, `pre_event_enabled: false`.
+  - High-DPI bilingual GUI workflows (`zh_CN` 1.0x/1.5x, `en` 1.25x/2.0x): all 5 `PASS`; English onset radios verified as `['None', 'Auto', 'Manual']`.
+  - Frozen `pdv.exe batch` smoke on synthetic waveform (`build/task045_windows_installer_v2/bat_smoke/output2/`): exit `0`, 5-file outputs + `batch_summary.json` verified, `display_mode: "gated_gapless"`.
+- **Inno Setup installer compile**: succeeded (`build/task045_windows_installer_v2/iscc.log`); PE VersionInfo verified (`ProductName=PDV Studio`, `ProductVersion=0.2.2`, `FileVersion=0.2.2.0`). `verify_installer` halted cleanly at the expected HKCU live-install safety guard (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D6E4A72-5C39-4E91-9B1A-4D2F7A8C0200}_is1`) without touching the user's live `D:\apps\PDV Studio` installation.
+- **Published `release/` assets (gitignored, not committed)**:
+  - `release/PDV-Studio-Setup-x64.exe` — `74,291,441` bytes, SHA-256 `f0d0861fdb63c43ff790ee4f5bd67774bc0e90cc16547bbbc76b3352264e3a4d`
+  - `release/PDV-Studio-Setup-x64.exe.sha256` — `92` bytes (ASCII `<sha256>  PDV-Studio-Setup-x64.exe\n`), SHA-256 `e332a1e28dd9ff1585cb7aa8cf8900922fcb7f4de1f360638ecb79ec99ca9a53`
+  - `release/PDV_Studio_v0.2.2_Windows.zip` — `75,360,448` bytes (`zipfile.testzip() == None`), SHA-256 `6acce601e13b69a0fd689ab7a4eb031c428aecf07965db1a4f0217c70ab7691d`, containing 6 files under `PDV_Studio_v0.2.2/`:
+    - `PDV-Studio-Setup-x64.exe` (`74,291,441` B, `f0d0861fdb63c43ff790ee4f5bd67774bc0e90cc16547bbbc76b3352264e3a4d`)
+    - `说明书.pdf` (`2,077,680` B, `e321d56b03b4526708570395299450155521a1d4bf21c41e9eeb7c41635b7ecd`)
+    - `PDV_Studio_AI_操作与教学说明书.md` (`58,672` B, `8fc13f916a35824c1c306e6abab48cc603b4b5b2b5a3be3724bfae9b01f7698e`)
+    - `README_for_agent.md` (`7,031` B, `17abd6ff21710227ed5e0be2b324d2426a14cb958ee328b7205f4b8d4d49b48e`)
+    - `一键分析_1550nm_LiF_0度.bat` (`4,111` B, `44b157b9abd2633bfeffecd4916bf866ad7168e59d02310b93bdd87a0b08aeae`)
+    - `一键分析_1550nm_无窗口_0度.bat` (`4,118` B, `d74e8ba44a85d4135cfbd9c4ba26b386d70343db604f0b33b9c6ad25516a8d91`)
