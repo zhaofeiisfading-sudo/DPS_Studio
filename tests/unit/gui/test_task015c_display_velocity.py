@@ -132,10 +132,10 @@ def test_gui_display_parameter_refreshes_without_new_stft(
     try:
         assert window.pre_event_display_velocity_spin.value() == 0.0
         assert window.pre_event_display_velocity_spin.suffix() == " m/s"
-        assert "不代表正式测得速度" in (
+        assert "不修改原始 STFT 脊线" in (
             window.pre_event_display_velocity_spin.toolTip()
         )
-        assert "事件前平台速度" in {
+        assert "起跳前平台速度" in {
             label.text() for label in window.findChildren(QLabel)
         }
         window.set_loaded_result(_event_signal_result(tmp_path))
@@ -255,7 +255,7 @@ def test_english_pre_event_display_velocity_term(qapp: QApplication, tmp_path: P
                         settings=QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
     try:
         labels = {label.text() for label in window.findChildren(QLabel)}
-        assert "Pre-event platform velocity" in labels
+        assert "Pre-onset plateau velocity" in labels
         assert window.velocity_view.display_velocity_check.text() == (
             "Show Diagnostic Curves"
         )

@@ -185,7 +185,7 @@ def test_gui_reference_candidates_and_result_view_fit(
         candidate_tooltip = next(
             iter(window.analysis_range_panel.candidate_buttons.values())
         ).toolTip()
-        assert "必须由用户显式采用" in candidate_tooltip
+        assert "采用此起跳时间" in candidate_tooltip
 
         region = window.analysis_session.ridge_search_region
         assert region is not None
@@ -436,10 +436,10 @@ def test_english_reference_and_fit_terms(qapp: QApplication, tmp_path: Path) -> 
                         settings=QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
     try:
         labels = {label.text() for label in window.findChildren(QLabel)}
-        assert "Event Reference (Optional)" in labels
+        assert "Onset Detection" in labels
         assert "Manual event time" in labels
         assert window.spectrogram_view.fit_analysis_range_button.text() == (
-            "Fit Analysis Range"
+            "Selected Range"
         )
     finally:
         window.close()

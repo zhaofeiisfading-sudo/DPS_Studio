@@ -185,7 +185,7 @@ def test_six_english_tabs_and_compact_acceleration_row(qapp: QApplication, tmp_p
             strip = view.crosshair_readout_label.parentWidget()
             assert strip is not None
             controls = (view.method_combo, view.settings_toggle, view.fit_visible,
-                        view.fit_analysis_range_button, view.fit_result_range_button,
+                        view.fit_analysis_range_button,
                         view.crosshair_readout_label)
             for control in controls:
                 assert control.parentWidget() is strip and control.isVisible()

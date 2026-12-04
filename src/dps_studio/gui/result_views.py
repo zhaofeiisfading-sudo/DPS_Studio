@@ -271,13 +271,13 @@ class _ChannelView(QWidget):
         self.root_layout = QVBoxLayout(self)
         self.root_layout.setContentsMargins(7, 6, 7, 5)
         self.controls_layout = add_plot_toolbar(self.root_layout)
-        self.controls_layout.addWidget(QLabel(self.tr("通道")))
         self.channel_combo = PlotSelector()
         self.channel_combo.setAccessibleName(self.tr("通道"))
+        self.channel_combo.setToolTip(self.tr("选择通道"))
         self.channel_combo.setObjectName("analysisChannelSelector")
         self.channel_combo.currentIndexChanged.connect(self._channel_changed)
         self.controls_layout.addWidget(self.channel_combo)
-        self.fit_analysis_range_button = PlotActionButton(self.tr("适合分析范围"), "fit_time")
+        self.fit_analysis_range_button = PlotActionButton(self.tr("框选范围"), "fit_time")
         self.fit_analysis_range_button.setObjectName("fitAnalysisRangeButton")
         self.fit_analysis_range_button.clicked.connect(self.fit_analysis_range)
         self.fit_analysis_range_button.hide()
@@ -294,10 +294,10 @@ class _ChannelView(QWidget):
     def add_spectral_view_controls(self) -> None:
         """Add the two display-only frequency shortcuts used by STFT views."""
         self.controls_layout.addWidget(self.fit_analysis_range_button)
-        self.fit_search_region_button = PlotActionButton(self.tr("适合搜索区域"), "search_region")
+        self.fit_search_region_button = PlotActionButton(self.tr("框选范围"), "search_region")
         self.fit_search_region_button.setObjectName("fitSearchRegionButton")
         self.fit_search_region_button.clicked.connect(self.fit_search_region)
-        self.show_full_spectrum_button = PlotActionButton(self.tr("显示完整频谱"), "fit_view")
+        self.show_full_spectrum_button = PlotActionButton(self.tr("完整频谱"), "fit_view")
         self.show_full_spectrum_button.setObjectName("showFullSpectrumButton")
         self.show_full_spectrum_button.clicked.connect(self.show_full_spectrum)
         self.controls_layout.addWidget(self.fit_search_region_button)
@@ -351,19 +351,15 @@ class _ChannelView(QWidget):
                 (frequency_max_hz - frequency_min_hz) * 1.0e-9,
             ],
             pen=pg.mkPen("#0072B2", width=2.0),
-            hoverPen=pg.mkPen("#D55E00", width=3.0),
+            hoverPen=pg.mkPen("#0072B2", width=2.0),
             maxBounds=full_rect,
-            movable=self._search_region_editable,
+            movable=False,
             resizable=False,
             rotatable=False,
         )
         self._search_region_roi.setZValue(20)
-        self._search_region_roi.setToolTip(
-            self.tr("拖动矩形内部可整体移动脊线搜索区域")
-        )
-        self._search_region_roi.sigRegionChangeFinished.connect(
-            self._search_roi_finished
-        )
+        self._search_region_roi.setAcceptHoverEvents(False)
+        self._search_region_roi.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.plot_widget.addItem(self._search_region_roi)
         self._search_lines = _add_search_band_limits(
             self.plot_widget,
@@ -418,11 +414,6 @@ class _ChannelView(QWidget):
                 line.sigPositionChangeFinished.disconnect()
             except (RuntimeError, TypeError):
                 pass
-        if self._search_region_roi is not None:
-            try:
-                self._search_region_roi.sigRegionChangeFinished.disconnect()
-            except (RuntimeError, TypeError):
-                pass
         self._search_lines = []
         self._search_time_lines = []
         self._search_region_roi = None
@@ -435,7 +426,7 @@ class _ChannelView(QWidget):
             line.setVisible(self._search_region_visible and active)
             line.setMovable(active)
         if self._search_region_roi is not None:
-            self._search_region_roi.translatable = active
+            self._search_region_roi.translatable = False
 
     def set_search_region_interaction(self, *, visible: bool, editable: bool) -> None:
         """Control overlay presentation without changing its SI coordinates."""
@@ -447,7 +438,7 @@ class _ChannelView(QWidget):
             line.setMovable(self._search_region_editable)
         if self._search_region_roi is not None:
             self._search_region_roi.setVisible(self._search_region_visible)
-            self._search_region_roi.translatable = self._search_region_editable
+            self._search_region_roi.translatable = False
 
     def _synchronize_search_lines(self) -> None:
         if (
@@ -640,16 +631,15 @@ class _ChannelView(QWidget):
             )
 
     def show_full_spectrum(self) -> None:
-        """Restore the complete frequency extent of the current STFT."""
+        """Restore the complete time and frequency extent of the current STFT."""
         stft_result = self._current_stft_result()
         if stft_result is None:
             return
-        if self._view_analysis_range_s is not None:
-            self.plot_widget.setXRange(
-                self._view_analysis_range_s[0] * 1.0e6,
-                self._view_analysis_range_s[1] * 1.0e6,
-                padding=0.0,
-            )
+        self.plot_widget.setXRange(
+            float(stft_result.time_s[0]) * 1.0e6,
+            float(stft_result.time_s[-1]) * 1.0e6,
+            padding=0.0,
+        )
         self.plot_widget.setYRange(
             float(stft_result.frequency_hz[0]) * 1.0e-9,
             float(stft_result.frequency_hz[-1]) * 1.0e-9,
@@ -676,9 +666,10 @@ class SpectrogramView(_ChannelView):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.controls_layout.addWidget(QLabel(self.tr("色图")))
         self.colormap_combo = PlotSelector()
         self.colormap_combo.setObjectName("spectrogramColormapSelector")
+        self.colormap_combo.setAccessibleName(self.tr("色图"))
+        self.colormap_combo.setToolTip(self.tr("选择色图"))
         self.colormap_combo.addItem("Viridis", "viridis")
         self.colormap_combo.addItem("Cividis", "cividis")
         self.colormap_combo.addItem(self.tr("灰度"), "grayscale")
@@ -738,8 +729,15 @@ class SpectrogramView(_ChannelView):
         stft_results: Mapping[str, STFTResult],
         *,
         relative_db_floor: float,
+        fit_view: bool = True,
+        preferred_channel: str | None = None,
     ) -> None:
         """Present independent STFT results before any ridge exists."""
+        previous_channel = (
+            preferred_channel
+            if preferred_channel is not None
+            else self.channel_combo.currentData()
+        )
         self._analyses = {}
         self._stft_results = stft_results
         self._floor_db = float(relative_db_floor)
@@ -748,11 +746,21 @@ class SpectrogramView(_ChannelView):
         for channel_name in stft_results:
             self.channel_combo.addItem(channel_name, channel_name)
         self.channel_combo.setEnabled(bool(stft_results))
+        if stft_results:
+            target_index = (
+                self.channel_combo.findData(previous_channel)
+                if isinstance(previous_channel, str) and not fit_view
+                else -1
+            )
+            if target_index < 0 and isinstance(preferred_channel, str):
+                target_index = self.channel_combo.findData(preferred_channel)
+            self.channel_combo.setCurrentIndex(max(target_index, 0))
         del blocker
         if stft_results:
-            channel_name = next(iter(stft_results))
-            self.channel_combo.setCurrentIndex(0)
-            self._render_channel(channel_name, fit_view=True)
+            channel_name = self.channel_combo.currentData()
+            if not isinstance(channel_name, str) or channel_name not in stft_results:
+                channel_name = next(iter(stft_results))
+            self._render_channel(channel_name, fit_view=fit_view)
             self.channel_selection_changed.emit(channel_name)
 
     def set_analyses(
@@ -823,6 +831,9 @@ class SpectrogramView(_ChannelView):
 
     def _render_channel(self, channel_name: str, *, fit_view: bool) -> None:
         stft_result = self._stft_results[channel_name]
+        previous_range = (
+            None if fit_view else self.plot_widget.plotItem.vb.viewRange()
+        )
         self.plot_widget.setTitle(None)
         self.corridor_controller.detach_context()
         self.dispose_search_region_interactions()
@@ -874,6 +885,9 @@ class SpectrogramView(_ChannelView):
                     self._view_analysis_range_s[1] * 1.0e6,
                     padding=0.0,
                 )
+        elif previous_range is not None:
+            self.plot_widget.setXRange(*previous_range[0], padding=0.0)
+            self.plot_widget.setYRange(*previous_range[1], padding=0.0)
 
     def _clear_plot(self) -> None:
         self.corridor_controller.detach_context()
@@ -912,11 +926,11 @@ class _ResultSourceView(_ChannelView):
         self.source_notice.hide()
 
     def _add_result_source_selector(self, object_name: str) -> None:
-        self.controls_layout.addWidget(QLabel(self.tr("结果来源")))
         self.result_source_combo = PlotSelector(
             {"automatic": self.tr("自动"), "guided": self.tr("人工范围")}
         )
         self.result_source_combo.setAccessibleName(self.tr("结果来源"))
+        self.result_source_combo.setToolTip(self.tr("选择结果来源"))
         self.result_source_combo.setObjectName(object_name)
         self.result_source_combo.currentIndexChanged.connect(
             self._result_source_changed
@@ -1082,7 +1096,8 @@ class _ResultSourceView(_ChannelView):
             self._render_missing_channel(channel_name)
 
     def _result_source_changed(self, _index: int) -> None:
-        """Keep an explicit source choice and show a channel that has it."""
+        """Keep an explicit source choice and preserve the current zoomed view."""
+        had_rendered = bool(self._analyses)
         analyses = self._source_analyses(self.result_source)
         current = self.channel_combo.currentData()
         preferred = current if isinstance(current, str) else None
@@ -1093,7 +1108,7 @@ class _ResultSourceView(_ChannelView):
             )
         self._apply_result_source(
             relative_db_floor=self._floor_db,
-            fit_view=True,
+            fit_view=not had_rendered,
             preferred_channel=preferred,
             allow_fallback=False,
         )
@@ -1345,15 +1360,15 @@ class _KinematicView(_ResultSourceView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.fit_analysis_range_button.setToolTip(
-            self.tr("将视图恢复到当前设定的分析时间范围。")
+            self.tr("将视图恢复到当前框选范围。")
         )
-        self.fit_analysis_range_button.setText(self.tr("分析范围"))
-        self.fit_result_range_button = PlotActionButton(self.tr("全部结果"), "fit_view")
+        self.fit_analysis_range_button.setText(self.tr("框选范围"))
+        # Hidden compatibility hook only; box selection defines the output range.
+        self.fit_result_range_button = PlotActionButton(self.tr("框选范围"), "fit_view")
+        self.fit_result_range_button.setParent(self)
         self.fit_result_range_button.setObjectName("fitResultRangeButton")
-        self.fit_result_range_button.setToolTip(
-            self.tr("将视图适配到当前显示的有效速度结果。")
-        )
         self.fit_result_range_button.clicked.connect(self.fit_result_range)
+        self.fit_result_range_button.hide()
         self._add_result_source_selector("velocityResultSourceSelector")
         self.diagnostic_velocity_check = QCheckBox(self.tr("显示诊断曲线"))
         self.diagnostic_velocity_check.setProperty("fullCaption", self.diagnostic_velocity_check.text())
@@ -1374,14 +1389,13 @@ class _KinematicView(_ResultSourceView):
         self.controls_layout.addStretch(1)
         self.controls_layout.addWidget(self.fit_analysis_range_button)
         self.fit_analysis_range_button.show()
-        self.controls_layout.addWidget(self.fit_result_range_button)
         self.plot_widget = pg.PlotWidget(background="w")
         self.plot_widget.setObjectName("velocityPlot")
         self.plot_widget.setLabel("bottom", self.tr("时间"), units="μs")
         self.plot_widget.setLabel("left", self.tr("速度"), units="m/s")
         self._attach_hud(*self._hud_quantity)
         self.plot_widget.plotItem.hideButtons()
-        self.plot_widget.setToolTip(self.tr("滚轮缩放，拖动平移；“全部结果”恢复完整数据范围。"))
+        self.plot_widget.setToolTip(self.tr("滚轮缩放，拖动平移；“框选范围”恢复当前框选范围。"))
         self.root_layout.addWidget(self.plot_widget, 1)
         self.formal_curve: Any | None = None
         self.apparent_curve: Any | None = None
@@ -1528,6 +1542,8 @@ class _KinematicView(_ResultSourceView):
             self.tr("相对起跳时间") if event_relative else self.tr("时间"),
             units="μs",
         )
+        self.plot_widget.getAxis("bottom").setSIPrefixEnableRanges(())
+        self.plot_widget.getAxis("bottom").enableAutoSIPrefix(False)
         self.plot_widget.setLabel("left", self.tr("速度"), units="m/s")
         self.plot_widget.getAxis("left").setSIPrefixEnableRanges(None)
         self.plot_widget.getAxis("left").enableAutoSIPrefix(True)
@@ -1560,12 +1576,16 @@ class _KinematicView(_ResultSourceView):
         return None
 
     def _plot_quantity(self, analysis: ChannelAnalysis, time_us: FloatArray) -> None:
+        pre_event_enabled = (
+            self._preview_include_pre_event
+            if self._export_preview_mode
+            else self._pre_event_display_enabled
+        )
         display = build_display_velocity_curve(
             analysis,
-            pre_event_display_enabled=self._pre_event_display_enabled and (
-                not self._export_preview_mode or self._preview_include_pre_event
-            ),
+            pre_event_display_enabled=pre_event_enabled,
             pre_event_display_velocity_m_s=self._pre_event_display_velocity_m_s,
+            use_gated_gapless=False,
         )
         self._bundle_display = display
         self.display_curve = self.plot_widget.plot(
@@ -1695,7 +1715,11 @@ class VelocityView(_KinematicView):
         uncertainty = (
             estimate_dolan_velocity_uncertainty(analysis).working_corrected_uncertainty_m_s
         )
-        velocity = np.asarray(analysis.plot_velocity_m_s, dtype=np.float64)
+        velocity = (
+            np.asarray(self._bundle_display.values, dtype=np.float64)
+            if self._bundle_display is not None
+            else np.asarray(analysis.plot_velocity_m_s, dtype=np.float64)
+        )
         valid = np.isfinite(velocity) & np.isfinite(uncertainty)
         if not np.any(valid):
             return
@@ -1725,7 +1749,7 @@ class ComparisonView(QWidget):
         self.curves: dict[str, Any] = {}
         layout = QVBoxLayout(self)
         fit_row = add_plot_toolbar(layout)
-        self.fit_analysis_range_button = PlotActionButton(self.tr("适合分析范围"), "fit_time")
+        self.fit_analysis_range_button = PlotActionButton(self.tr("框选范围"), "fit_time")
         self.fit_analysis_range_button.setObjectName(
             "fitComparisonAnalysisRangeButton"
         )
@@ -1807,7 +1831,7 @@ class ComparisonView(QWidget):
             self.controls.addWidget(check)
             curve = self.plot_widget.plot(
                 analysis.stft_result.time_s * 1e6,
-                analysis.corrected_velocity_m_s,
+                analysis.display_velocity_m_s,
                 pen=pg.mkPen(_COLORS[index % len(_COLORS)], width=1.8),
                 connect="finite",
                 name=label,
@@ -1831,7 +1855,7 @@ class ComparisonView(QWidget):
             return
         _fit_analysis_x(self.plot_widget, next(iter(self._analyses.values())))
         arrays = tuple(
-            analysis.corrected_velocity_m_s
+            analysis.display_velocity_m_s
             for series_key, analysis in self._series.items()
             if self._checks[series_key].isChecked()
         )

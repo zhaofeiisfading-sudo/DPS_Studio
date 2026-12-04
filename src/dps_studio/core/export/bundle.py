@@ -122,6 +122,7 @@ class ResultBundleOptions:
     pre_event_display_enabled: bool = True
     pre_event_display_velocity_m_s: float = 0.0
     max_bridge_gap_frames: int = DEFAULT_MAX_BRIDGE_GAP_FRAMES
+    use_gated_gapless_display: bool = False
     event_reference_source: str | None = None
     event_time_source: str = "unset"
     include_acceleration: bool = False
@@ -264,10 +265,13 @@ def build_display_velocity_curve(
     pre_event_display_velocity_m_s: float = 0.0,
     max_bridge_gap_frames: int = DEFAULT_MAX_BRIDGE_GAP_FRAMES,
     event_reference_source: str | None = None,
+    use_gated_gapless: bool = False,
 ) -> DisplayVelocityCurveResult:
-    """Build a finite in-window display curve with explicit fill provenance."""
+    """Build the display velocity curve directly from the STFT ridge or opt-in gated gapless mode."""
     if not isinstance(pre_event_display_enabled, bool):
         raise TypeError("pre_event_display_enabled must be a boolean.")
+    if not isinstance(use_gated_gapless, bool):
+        raise TypeError("use_gated_gapless must be a boolean.")
     if not math.isfinite(pre_event_display_velocity_m_s):
         raise ResultExportValidationError("pre_event_display_velocity_m_s must be finite.")
     if max_bridge_gap_frames < 0:
@@ -283,6 +287,59 @@ def build_display_velocity_curve(
     measured = np.array([state is SignalState.MEASURED for state in states]) & np.isfinite(corrected)
     in_window = np.array([state is not SignalState.OUTSIDE_ANALYSIS_WINDOW for state in states])
     measured_frames = int(np.count_nonzero(measured))
+
+    if not use_gated_gapless:
+        display_start = (
+            detection.analysis_start_time_s
+            if detection.analysis_start_time_s is not None
+            else float(time_s[0])
+        )
+        display_end = (
+            detection.analysis_end_time_s
+            if detection.analysis_end_time_s is not None
+            else float(time_s[-1])
+        )
+        manual_ref = detection.manual_event_reference_time_s
+        reference_is_active = (
+            manual_ref is not None
+            and display_start <= manual_ref <= display_end
+            and float(time_s[0]) <= manual_ref <= float(time_s[-1])
+        )
+        work = np.where(in_window, np.asarray(continuous, dtype=np.float64), np.nan)
+        pre_event = np.zeros(total_frames, dtype=np.bool_)
+        if pre_event_display_enabled and reference_is_active:
+            assert manual_ref is not None
+            pre_event = (
+                in_window
+                & (time_s >= display_start)
+                & (time_s < manual_ref)
+                & (time_s <= display_end)
+            )
+            work[pre_event] = pre_event_display_velocity_m_s
+            resolved_t_event: float | None = float(manual_ref)
+            pre_event_source = event_reference_source or "explicit_event_reference"
+            pre_event_applied = True
+        else:
+            resolved_t_event = None
+            pre_event_source = (
+                "disabled" if not pre_event_display_enabled else "no_event_reference"
+            )
+            pre_event_applied = False
+        return DisplayVelocityCurveResult(
+            values=work,
+            measured_frames=measured_frames,
+            total_frames=total_frames,
+            bridged_gap_count=0,
+            bridged_frame_count=0,
+            bridged_intervals=(),
+            smoothing_applied=False,
+            pre_event_enabled=pre_event_applied,
+            pre_event_time_s=resolved_t_event,
+            pre_event_source=pre_event_source,
+            pre_event_intervals=_contiguous_true_runs(pre_event),
+            pre_event_measured_frames=int(np.count_nonzero(measured & pre_event)),
+        )
+
     dc_leakage = _display_dc_leakage(analysis, in_window)
     display_measured = measured & ~dc_leakage
 
@@ -485,6 +542,7 @@ def export_result_bundle(options: ResultBundleOptions) -> ResultBundleReport:
             pre_event_display_velocity_m_s=options.pre_event_display_velocity_m_s,
             max_bridge_gap_frames=options.max_bridge_gap_frames,
             event_reference_source=options.event_reference_source,
+            use_gated_gapless=options.use_gated_gapless_display,
         )
 
     timestamp = datetime.now(UTC)
@@ -960,7 +1018,10 @@ def _build_run_summary(
             "no_support_display_velocity_m_s": options.pre_event_display_velocity_m_s,
             "suppressed_working_intervals": [[s, e] for s, e in curve.suppressed_working_intervals],
             "dc_leakage_intervals": [[s, e] for s, e in curve.dc_leakage_intervals],
-            "gapless_working_backfill": True,
+            "display_mode": (
+                "gated_gapless" if options.use_gated_gapless_display else "direct_stft_ridge"
+            ),
+            "gapless_working_backfill": options.use_gated_gapless_display,
             "minimum_coherent_working_run_frames": _DISPLAY_MINIMUM_WORKING_RUN_FRAMES,
             "working_frequency_step_limit_hz": (
                 _DISPLAY_WINDOW_SCALE_MULTIPLIER * channels[name].stft_result.sample_rate_hz

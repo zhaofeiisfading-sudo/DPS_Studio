@@ -456,6 +456,10 @@ class MainWindow(QMainWindow):
         self.pre_event_display_check.setChecked(
             configuration.plot.assume_pre_event_zero_for_display
         )
+        with QSignalBlocker(self.export_include_pre_event_check):
+            self.export_include_pre_event_check.setChecked(
+                configuration.plot.assume_pre_event_zero_for_display
+            )
         self.display_velocity_status_label.setText(
             self.tr("开启")
             if configuration.plot.assume_pre_event_zero_for_display
@@ -1146,10 +1150,10 @@ class MainWindow(QMainWindow):
         automatic_form.addRow(self.tr("起点"), self.ridge_time_start_spin)
         automatic_form.addRow(self.tr("终点"), self.ridge_time_end_spin)
         automatic_form.addRow(
-            self.tr("频带下限"), self.minimum_frequency_spin
+            self.tr("分析下限"), self.minimum_frequency_spin
         )
         automatic_form.addRow(
-            self.tr("频带上限"), self.maximum_frequency_spin
+            self.tr("分析上限"), self.maximum_frequency_spin
         )
         self.automatic_ridge_panel.add_form(automatic_form)
         self.automatic_ridge_status_label = self._notice(
@@ -1283,19 +1287,19 @@ class MainWindow(QMainWindow):
         velocity_form = QFormLayout()
         optical.add_form(velocity_form)
         self.display_velocity_status_label = QLabel(self.tr("关闭"))
-        events = CollapsibleSection(self.tr("事件参考…"))
+        events = CollapsibleSection(self.tr("起跳点判断…"))
         self.event_toggle = events.toggle_button
-        self.event_toggle.setToolTip(self.tr("事件参考与显示平台"))
+        self.event_toggle.setToolTip(self.tr("起跳点判断与起跳前平台"))
         event_form = QFormLayout()
         event_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         events.body_layout.addLayout(event_form)
         self.pre_event_display_check = QCheckBox(self.tr("启用"))
         self.pre_event_display_check.setObjectName("preEventDisplayCheck")
         self.pre_event_display_check.setToolTip(
-            self.tr("仅在已设置事件参考时，用指定速度显示事件前平台。")
+            self.tr("仅在已选择起跳点时，将起跳前速度显示为指定平台值。")
         )
         event_form.addRow(
-            self.tr("事件前平台"), self.pre_event_display_check
+            self.tr("起跳前平台"), self.pre_event_display_check
         )
         velocity_form.addRow(self.tr("波长"), self.vacuum_wavelength_spin)
         self.pre_event_display_velocity_spin = QDoubleSpinBox()
@@ -1308,11 +1312,11 @@ class MainWindow(QMainWindow):
         self.pre_event_display_velocity_spin.setSuffix(" m/s")
         self.pre_event_display_velocity_spin.setToolTip(
             self.tr(
-                "仅用于事件前显示/可选导出平台，不代表正式测得速度。"
+                "仅用于起跳前显示与导出平台，不修改原始 STFT 脊线。"
             )
         )
         event_form.addRow(
-            self.tr("事件前平台速度"),
+            self.tr("起跳前平台速度"),
             self.pre_event_display_velocity_spin,
         )
         self.window_material_combo = QComboBox()
@@ -1538,15 +1542,15 @@ class MainWindow(QMainWindow):
         directory.body_layout.addWidget(self.export_receipt_banner)
         self.export_receipt_banner.hide()
         self.export_include_pre_event_check = QCheckBox(
-            self.tr("含起跳前平台")
+            self.tr("采用起跳前平台")
         )
         self.export_include_pre_event_check.setObjectName("includePreEventDisplayRows")
         self.export_include_pre_event_check.setChecked(True)
         self.export_include_pre_event_check.toggled.connect(self._refresh_export_controls)
         self.export_include_pre_event_check.setToolTip(
             self.tr(
-                "仅控制 velocity_display.csv 的起跳前显示平台；"
-                "不会修改 velocity_raw.csv 与 velocity_gated.csv。"
+                "已选择起跳点时，导出速度在起跳前采用设定平台值；"
+                "取消勾选则输出正常 STFT 修正速度。"
             )
         )
         self.export_include_pre_event_check.setEnabled(False)
@@ -2516,7 +2520,9 @@ class MainWindow(QMainWindow):
         self.lif_reference_wavelength_spin.setReadOnly(not editable)
         self.restore_lif_defaults_button.setEnabled(editable)
         self.window_preset_editor.setEnabled(editable)
-        self.export_event_time_origin_radio.setEnabled(editable)
+        self.export_event_time_origin_radio.setEnabled(
+            editable and self._session.event_reference_time_s is not None
+        )
         self.export_absolute_time_origin_radio.setEnabled(editable)
 
     def _scientific_parameter_changed(self, _value: float | int) -> None:
@@ -2700,7 +2706,8 @@ class MainWindow(QMainWindow):
         if not changed:
             return
         self._clear_downstream_presentation(
-            self.tr("脊线搜索区域已变化；STFT 保持有效，请确认区域后继续。")
+            self.tr("脊线搜索区域已变化；STFT 保持有效，请确认区域后继续。"),
+            preserve_spectrogram_view=True,
         )
         self._sync_workflow_state_after_invalidation()
 
@@ -2902,13 +2909,13 @@ class MainWindow(QMainWindow):
         self.export_absolute_time_origin_radio.setChecked(not is_event)
         del blockers
         self.export_event_time_origin_radio.setEnabled(
-            self._session.event_reference_time_s is not None
+            self._session.event_reference_time_s is not None and not self._busy
         )
         self.export_event_time_origin_radio.setToolTip(
-            self.tr("需要先设置事件参考。")
+            self.tr("需要先选择起跳点。")
             if self._session.event_reference_time_s is None
             else self.tr(
-                "简表使用 time_from_event_s；详细表仍同时保留绝对 time_s。"
+                "以起跳点作为时间零点导出（time_from_event_s）。"
             )
         )
         self.velocity_view.set_time_origin(self._session.export_time_origin)
@@ -3191,7 +3198,7 @@ class MainWindow(QMainWindow):
         if candidate is None:
             self._event_reference_cleared()
             self.analysis_range_panel.show_event_reference_unset(
-                self.tr("尚无可采用的自动候选；可保持不使用或改为手动。")
+                self.tr("未检测到可用起跳点，可保持不使用或改为手动。")
             )
             return
         self._adopt_event_candidate(candidate[0], candidate[1])
@@ -3231,6 +3238,9 @@ class MainWindow(QMainWindow):
         )
         if changed:
             self._refresh_event_reference_results()
+        else:
+            self._sync_export_time_origin_controls()
+            self._refresh_export_controls()
         self._append_log(
             self.tr(
                 "事件参考时刻已确认：{value:.9f} μs；仅更新显示/复核语义。"
@@ -3238,15 +3248,17 @@ class MainWindow(QMainWindow):
         )
 
     def _refresh_event_reference_results(self) -> None:
+        self._sync_export_time_origin_controls()
         if self._session.any_formal_results_available:
             self._refresh_result_source_views(preserve_view=True)
             self._set_analysis_status(
-                self.tr("事件参考已刷新；正式表观速度与 STFT 保持不变。")
+                self.tr("起跳点已更新。")
             )
         self._refresh_export_controls()
 
     def _sync_event_reference_panel(self) -> None:
         if self.analysis_range_panel.bounds_s is None:
+            self._sync_export_time_origin_controls()
             return
         self.analysis_range_panel.set_event_time_source(
             self._session.event_time_source.value
@@ -3255,15 +3267,13 @@ class MainWindow(QMainWindow):
         if reference is None:
             rejected = self._session.rejected_event_reference_time_s
             if rejected is None:
-                reason = self.tr(
-                    "当前使用绝对时间；可选择事件参考。"
-                )
+                reason = self.tr("未选择起跳点")
             else:
                 reason = self.tr(
-                    "原事件参考 {value:.9f} μs 不在当前数据或分析范围内，"
-                    "已设为未设置；不会生成显示平台。"
+                    "原起跳点 {value:.6f} μs 超出当前范围，已清除。"
                 ).format(value=rejected * 1e6)
             self.analysis_range_panel.show_event_reference_unset(reason)
+            self._sync_export_time_origin_controls()
             return
         source = self._session.event_reference_source
         if self._session.event_time_source is EventTimeSource.AUTOMATIC:
@@ -3287,6 +3297,7 @@ class MainWindow(QMainWindow):
             reference,
             source_text=source_text,
         )
+        self._sync_export_time_origin_controls()
 
     def _profile_changed(self, index: int) -> None:
         selected = self.profile_combo.itemData(index)
@@ -3326,6 +3337,8 @@ class MainWindow(QMainWindow):
         self.display_velocity_status_label.setText(
             self.tr("开启") if enabled else self.tr("关闭")
         )
+        with QSignalBlocker(self.export_include_pre_event_check):
+            self.export_include_pre_event_check.setChecked(enabled)
         self._refresh_display_velocity_configuration(
             enabled=enabled,
             value_m_s=self.pre_event_display_velocity_spin.value(),
@@ -4414,11 +4427,23 @@ class MainWindow(QMainWindow):
                 availability_text += self.tr(
                     " · 当前通道无此结果。"
                 )
+        self._sync_export_time_origin_controls()
+        has_event_reference = self._session.event_reference_time_s is not None
         self.export_availability_label.setText(availability_text)
         self.export_mode_combo.setEnabled(result_available and not busy)
         self.export_channel_combo.setEnabled(result_available and not busy)
         self.export_directory_button.setEnabled(result_available and not busy)
-        self.export_include_pre_event_check.setEnabled(result_available and not busy)
+        self.export_include_pre_event_check.setEnabled(
+            result_available and not busy and has_event_reference
+        )
+        self.export_include_pre_event_check.setToolTip(
+            self.tr(
+                "已选择起跳点时，导出速度在起跳前采用设定平台值；"
+                "取消勾选则输出正常 STFT 修正速度。"
+            )
+            if has_event_reference
+            else self.tr("需要先选择起跳点。")
+        )
         self.export_acceleration_check.setEnabled(result_available and not busy)
         self.export_acceleration_fit_check.setEnabled(
             result_available and not busy and self.export_acceleration_check.isChecked()
@@ -4471,8 +4496,12 @@ class MainWindow(QMainWindow):
 
     def _sync_review_preview(self) -> None:
         """Make the review step's velocity view match its exact export target."""
+        has_event_reference = self._session.event_reference_time_s is not None
         self.velocity_view.set_export_preview_mode(
-            True, include_pre_event=self.export_include_pre_event_check.isChecked(),
+            True,
+            include_pre_event=(
+                has_event_reference and self.export_include_pre_event_check.isChecked()
+            ),
         )
         mode = self._selected_export_mode()
         channel_name = self.export_channel_combo.currentData()
@@ -4583,8 +4612,8 @@ class MainWindow(QMainWindow):
             else None
         )
         pre_event_enabled = (
-            self.export_include_pre_event_check.isChecked()
-            and configuration.enable_pre_event_display
+            has_event_reference
+            and self.export_include_pre_event_check.isChecked()
         )
         include_acceleration = self.export_acceleration_check.isChecked()
         fit_window = (
@@ -4718,8 +4747,25 @@ class MainWindow(QMainWindow):
         self._set_ridge_status(self.tr("当前 STFT 尚未就绪。"))
         self._sync_guided_panel()
 
-    def _clear_downstream_presentation(self, reason: str) -> None:
+    def _clear_downstream_presentation(
+        self,
+        reason: str,
+        *,
+        preserve_spectrogram_view: bool = False,
+    ) -> None:
         """Clear ridge/velocity views while retaining the cached STFT display."""
+        preserved_range = None
+        preserved_channel: str | None = None
+        if preserve_spectrogram_view:
+            active_spectral = (
+                self.ridge_view
+                if self.science_tabs.currentWidget() is self.ridge_view
+                else self.spectrogram_view
+            )
+            preserved_range = active_spectral.plot_widget.plotItem.vb.viewRange()
+            current_channel = active_spectral.channel_combo.currentData()
+            if isinstance(current_channel, str):
+                preserved_channel = current_channel
         self.ridge_view.clear_results()
         self.velocity_view.clear_results()
         self.acceleration_view.clear_results()
@@ -4735,8 +4781,17 @@ class MainWindow(QMainWindow):
             self.spectrogram_view.set_stft_results(
                 self._session.stft_results,
                 relative_db_floor=configuration.relative_db_floor,
+                fit_view=not preserve_spectrogram_view,
+                preferred_channel=preserved_channel,
             )
             self.spectrogram_view.set_corridors(self._session.ridge_constraints)
+            if preserve_spectrogram_view and preserved_range is not None:
+                self.spectrogram_view.plot_widget.setXRange(
+                    *preserved_range[0], padding=0.0
+                )
+                self.spectrogram_view.plot_widget.setYRange(
+                    *preserved_range[1], padding=0.0
+                )
         self._sync_guided_panel()
 
     def _sync_scientific_view_configuration(self) -> None:

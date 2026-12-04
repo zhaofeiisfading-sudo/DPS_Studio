@@ -163,7 +163,9 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
 
     working = np.full(n, 3.0e9)
     synthetic = _with_synthetic_states(_with_working_frequency(analysis, working), states, corrected)
-    curve = build_display_velocity_curve(synthetic, pre_event_display_enabled=True)
+    curve = build_display_velocity_curve(
+        synthetic, pre_event_display_enabled=True, use_gated_gapless=True,
+    )
     assert curve.measured_frames == 10
     assert curve.bridged_gap_count == 2
     assert curve.bridged_frame_count == 9
@@ -204,14 +206,20 @@ def test_zero_measured_with_only_boundary_peaks_uses_explicit_placeholder() -> N
     n = analysis.stft_result.time_s.size
     zero_states = [SignalState.PEAK_AT_BAND_BOUNDARY] * n
     synthetic = _with_synthetic_states(analysis, zero_states, np.full(n, np.nan))
-    curve = build_display_velocity_curve(synthetic, pre_event_display_enabled=True)
+    curve = build_display_velocity_curve(
+        synthetic, pre_event_display_enabled=True, use_gated_gapless=True,
+    )
     assert curve.measured_frames == 0
     assert curve.pre_event_source in {"stream_event_candidate", "no_measured_frames_working_fallback"}
     assert curve.bridged_gap_count == 0
     assert curve.bridged_intervals == ()
     np.testing.assert_array_equal(curve.values, 0.0)
 
-    fallback_curve = build_display_velocity_curve(_without_candidate(synthetic), pre_event_display_enabled=True)
+    fallback_curve = build_display_velocity_curve(
+        _without_candidate(synthetic),
+        pre_event_display_enabled=True,
+        use_gated_gapless=True,
+    )
     assert fallback_curve.measured_frames == 0
     assert fallback_curve.pre_event_source == "no_measured_frames_working_fallback"
     assert fallback_curve.backfilled_frame_count == 0
@@ -229,7 +237,7 @@ def test_zero_measured_keeps_dominant_coherent_working_segment() -> None:
     synthetic = _without_candidate(_with_synthetic_states(
         _with_working_frequency(analysis, working), [SignalState.NO_DETECTABLE_BEAT] * n, np.full(n, np.nan),
     ))
-    curve = build_display_velocity_curve(synthetic)
+    curve = build_display_velocity_curve(synthetic, use_gated_gapless=True)
     raw = synthetic.continuous_corrected_velocity_m_s
     assert curve.backfilled_intervals == ((20, 29),)
     assert curve.held_intervals == ((0, 19), (30, n - 1))
@@ -256,8 +264,10 @@ def test_candidate_hides_pre_shock_measured_blip_and_preserves_fast_front(tmp_pa
     measured_freq[onset] = 0.7e9
     synthetic = _with_synthetic_states(analysis, states, corrected, measured_freq_hz=measured_freq)
 
-    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC,
-                                                       {"pdv_channel_1": synthetic}))
+    report = export_result_bundle(ResultBundleOptions(
+        tmp_path, ResultAnalysisMode.AUTOMATIC, {"pdv_channel_1": synthetic},
+        use_gated_gapless_display=True,
+    ))
     with report.velocity_display_csv_path.open(newline="", encoding="utf-8") as handle:
         display = [float(row["ch1_display_velocity_m_s"]) for row in csv.DictReader(handle)]
     with report.velocity_gated_csv_path.open(newline="", encoding="utf-8") as handle:
@@ -279,7 +289,7 @@ def test_dominant_cluster_when_no_candidate_joins_short_internal_gaps() -> None:
     for first, end in ((2, 5), (20, 24), (27, 31), (50, 57)):
         states[first:end] = [SignalState.MEASURED] * (end - first)
     synthetic = _without_candidate(_with_synthetic_states(analysis, states, np.full(times.size, 500.0)))
-    curve = build_display_velocity_curve(synthetic)
+    curve = build_display_velocity_curve(synthetic, use_gated_gapless=True)
     assert curve.pre_event_time_s == times[20]
     assert curve.pre_event_source == "dominant_measured_cluster"
     np.testing.assert_array_equal(curve.values[:20], 0.0)
@@ -305,7 +315,9 @@ def test_internal_gap_keeps_coherent_ridge_and_suppresses_boundary_and_spike() -
         synthetic, event_reference_time_s=reference, event_reference_source="manual",
         enable_pre_event_display=True, pre_event_display_velocity_m_s=0.0,
     )
-    curve = build_display_velocity_curve(synthetic, event_reference_source="manual")
+    curve = build_display_velocity_curve(
+        synthetic, event_reference_source="manual", use_gated_gapless=True,
+    )
     raw = synthetic.continuous_corrected_velocity_m_s
     assert curve.pre_event_time_s == reference
     assert curve.pre_event_source == "manual"
@@ -332,7 +344,9 @@ def test_plain_stft_display_rejects_dc_sidelobes_and_keeps_real_beats(
         minimum_frequency_hz=200e6, maximum_frequency_hz=6e9, vacuum_wavelength_m=1.55e-6,
     )
     analysis = analyses[name]
-    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC, analyses))
+    report = export_result_bundle(ResultBundleOptions(
+        tmp_path, ResultAnalysisMode.AUTOMATIC, analyses, use_gated_gapless_display=True,
+    ))
     curve = report.display_curves[name]
     frames = analysis.stft_result.time_s
     assert analysis.stream_event_candidates.primary_candidate_time_s == frames[0]
@@ -384,7 +398,9 @@ def test_real_display_bundle_preserves_gated_and_raw(
         background_guard_window_scale=base.quality.background_guard_window_scale,
         minimum_background_bin_count=base.quality.minimum_background_bin_count,
     )
-    report = export_result_bundle(ResultBundleOptions(tmp_path, ResultAnalysisMode.AUTOMATIC, analyses))
+    report = export_result_bundle(ResultBundleOptions(
+        tmp_path, ResultAnalysisMode.AUTOMATIC, analyses, use_gated_gapless_display=True,
+    ))
     name = "pdv_channel_1"
     analysis = analyses[name]
     curve = report.display_curves[name]
@@ -502,7 +518,8 @@ def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path:
     assert summary["outputs"]["acceleration_csv"] is None
     assert summary["outputs"]["detail_csvs"] == {}
     assert summary["display_processing"]["pdv_channel_1"]["pre_event_source"] == "manual"
-    assert summary["display_processing"]["pdv_channel_1"]["gapless_working_backfill"] is True
+    assert summary["display_processing"]["pdv_channel_1"]["display_mode"] == "direct_stft_ridge"
+    assert summary["display_processing"]["pdv_channel_1"]["gapless_working_backfill"] is False
     assert "dolan_2010_uncertainty" in summary["quality"]["pdv_channel_1"]
 
     # Next allocation does not overwrite
@@ -528,3 +545,43 @@ def test_export_result_bundle_five_files_empty_cells_and_multi_channel(tmp_path:
             source_path=Path("shot_01.dat"),
             analysis_mode=ResultAnalysisMode.AUTOMATIC,
         )
+
+
+def test_direct_default_display_curve_matches_stft_ridge_and_requires_explicit_onset() -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    assert analysis.stream_event_candidates.primary_candidate_time_s is not None
+    assert analysis.signal_detection_result.manual_event_reference_time_s is None
+
+    # No explicit onset selected: pre_event_display_enabled=True must NOT invent a plateau.
+    no_ref = build_display_velocity_curve(analysis, pre_event_display_enabled=True)
+    assert no_ref.pre_event_enabled is False
+    assert no_ref.pre_event_time_s is None
+    assert no_ref.pre_event_source == "no_event_reference"
+    assert no_ref.smoothing_applied is False
+    assert no_ref.bridged_gap_count == 0
+    np.testing.assert_array_equal(no_ref.values, analysis.continuous_corrected_velocity_m_s)
+
+    # Explicit onset selected, plateau enabled: plateau ONLY before explicit onset, exact STFT after.
+    ref_time = float(analysis.stft_result.time_s[20])
+    with_ref = configure_channel_event_reference(
+        analysis,
+        event_reference_time_s=ref_time,
+        event_reference_source="manual",
+        enable_pre_event_display=True,
+        pre_event_display_velocity_m_s=0.0,
+    )
+    active = build_display_velocity_curve(with_ref, pre_event_display_enabled=True)
+    before = with_ref.stft_result.time_s < ref_time
+    assert active.pre_event_enabled is True
+    assert active.pre_event_time_s == pytest.approx(ref_time)
+    np.testing.assert_array_equal(active.values[before], 0.0)
+    np.testing.assert_array_equal(
+        active.values[~before], with_ref.continuous_corrected_velocity_m_s[~before],
+    )
+
+    # Explicit onset selected, plateau disabled: exact STFT everywhere.
+    disabled = build_display_velocity_curve(with_ref, pre_event_display_enabled=False)
+    assert disabled.pre_event_enabled is False
+    assert disabled.pre_event_time_s is None
+    assert disabled.pre_event_source == "disabled"
+    np.testing.assert_array_equal(disabled.values, with_ref.continuous_corrected_velocity_m_s)

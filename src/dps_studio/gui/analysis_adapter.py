@@ -133,6 +133,7 @@ class _AnalysisWorker(QRunnable):
                     stft_results,
                     minimum_frequency_hz=parameters.minimum_frequency_hz,
                     maximum_frequency_hz=parameters.maximum_frequency_hz,
+                    analysis_range=request.analysis_range,
                 )
                 region = request.ridge_search_region or default_region
 
@@ -210,10 +211,24 @@ def _default_ridge_search_region(
     *,
     minimum_frequency_hz: float,
     maximum_frequency_hz: float,
+    analysis_range: AnalysisRange | None = None,
 ) -> RidgeSearchRegion:
     """Resolve the same clamped default used after an explicit STFT run."""
-    time_start = max(float(result.time_s[0]) for result in stft_results.values())
-    time_end = min(float(result.time_s[-1]) for result in stft_results.values())
+    stft_start = max(float(result.time_s[0]) for result in stft_results.values())
+    stft_end = min(float(result.time_s[-1]) for result in stft_results.values())
+    time_start, time_end = stft_start, stft_end
+    if analysis_range is not None:
+        time_tolerance = max(stft_end - stft_start, 1.0) * 1.0e-12
+        clamped_start = max(analysis_range.start_time_s, stft_start)
+        clamped_end = min(analysis_range.end_time_s, stft_end)
+        if clamped_start < clamped_end and all(
+            np.any(
+                (result.time_s >= clamped_start - time_tolerance)
+                & (result.time_s <= clamped_end + time_tolerance)
+            )
+            for result in stft_results.values()
+        ):
+            time_start, time_end = clamped_start, clamped_end
     axis_min = max(float(result.frequency_hz[0]) for result in stft_results.values())
     axis_max = min(float(result.frequency_hz[-1]) for result in stft_results.values())
     frequency_min = max(float(minimum_frequency_hz), axis_min)

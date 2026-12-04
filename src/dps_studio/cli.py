@@ -435,6 +435,7 @@ def _analyze(
     config: Mapping[str, object],
     *,
     emit_stdout: bool = False,
+    use_gated_gapless_display: bool = False,
 ) -> ResultBundleReport:
     source_resolved = source.expanduser().resolve()
     (
@@ -594,6 +595,7 @@ def _analyze(
                 analysis_profile_name=parameters.provenance_name,
                 pre_event_display_enabled=pre_event_enabled,
                 pre_event_display_velocity_m_s=base.plot.pre_event_display_velocity_m_s,
+                use_gated_gapless_display=use_gated_gapless_display,
                 event_reference_source=reference_source,
                 event_time_source="manual" if reference is not None else "unset",
                 include_acceleration=include_acceleration,
@@ -761,7 +763,13 @@ def run_batch_analysis(
                 raise ValueError(f"Output stem {source.stem!r} is reserved for the batch summary.")
             if stems[source.stem.casefold()] > 1:
                 raise ValueError(f"Multiple batch inputs share output stem {source.stem!r}.")
-            _analyze(source, destination, config, emit_stdout=False)
+            _analyze(
+                source,
+                destination,
+                config,
+                emit_stdout=False,
+                use_gated_gapless_display=True,
+            )
         except _COMMAND_ERRORS as exc:
             failed += 1
             items.append(

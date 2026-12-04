@@ -94,7 +94,7 @@ class AnalysisRangePanel(QWidget):
         source_layout.setContentsMargins(0, 0, 0, 0)
         self.unset_event_time_radio = QRadioButton(self.tr("不使用"))
         self.unset_event_time_radio.setObjectName("unsetEventTimeRadio")
-        self.automatic_event_time_radio = QRadioButton(self.tr("自动候选"))
+        self.automatic_event_time_radio = QRadioButton(self.tr("自动"))
         self.automatic_event_time_radio.setObjectName("automaticEventTimeRadio")
         self.manual_event_time_radio = QRadioButton(self.tr("手动"))
         self.manual_event_time_radio.setObjectName("manualEventTimeRadio")
@@ -111,7 +111,7 @@ class AnalysisRangePanel(QWidget):
         source_layout.addWidget(self.unset_event_time_radio)
         source_layout.addWidget(self.automatic_event_time_radio)
         source_layout.addWidget(self.manual_event_time_radio)
-        form.addRow(QLabel(self.tr("事件参考（可选）")))
+        form.addRow(QLabel(self.tr("起跳点判断")))
         form.addRow(source_widget)
         form.addRow(self.tr("手动起跳时间"), self.event_reference_spin)
         layout.addLayout(form)
@@ -126,10 +126,10 @@ class AnalysisRangePanel(QWidget):
             "confirmEventReferenceButton"
         )
         self.apply_event_reference_button.hide()
-        self.detect_candidates_button = QPushButton(self.tr("检测候选"))
+        self.detect_candidates_button = QPushButton(self.tr("检测起跳点"))
         self.detect_candidates_button.setObjectName("detectEventCandidatesButton")
         self.detect_candidates_button.setToolTip(
-            self.tr("运行现有自动分析链以生成仅供参考的事件候选；不会自动确认。")
+            self.tr("自动检测可能的起跳时间，点击“选择”后生效。")
         )
         self.clear_event_reference_button = QPushButton(
             self.tr("清除")
@@ -141,14 +141,14 @@ class AnalysisRangePanel(QWidget):
         event_buttons.addWidget(self.clear_event_reference_button)
         layout.addLayout(event_buttons)
 
-        self.event_reference_status_label = QLabel(self.tr("事件参考时刻未设置。"))
+        self.event_reference_status_label = QLabel(self.tr("未选择起跳点"))
         self.event_reference_status_label.setObjectName(
             "eventReferenceStatusLabel"
         )
         self.event_reference_status_label.setWordWrap(True)
         layout.addWidget(self.event_reference_status_label)
 
-        self.candidate_heading = QLabel(self.tr("事件候选"))
+        self.candidate_heading = QLabel(self.tr("候选起跳点"))
         self.candidate_heading.setObjectName("eventCandidateHeading")
         layout.addWidget(self.candidate_heading)
         self.candidate_layout = QVBoxLayout()
@@ -231,7 +231,7 @@ class AnalysisRangePanel(QWidget):
         self.status_label.setText(
             self.tr("拖动范围边界并释放，或直接编辑数值，即可写入分析范围。")
         )
-        self.show_event_reference_unset(self.tr("事件参考时刻未设置。"))
+        self.show_event_reference_unset(self.tr("未选择起跳点"))
         self.clear_detected_candidates()
         self._set_enabled(True)
         self.set_event_time_source("unset")
@@ -240,7 +240,7 @@ class AnalysisRangePanel(QWidget):
         """Clear bounds when a source is removed."""
         self._bounds_s = None
         self.full_range_label.setText(self.tr("未加载数据"))
-        self.show_event_reference_unset(self.tr("事件参考时刻未设置。"))
+        self.show_event_reference_unset(self.tr("未选择起跳点"))
         self.clear_detected_candidates()
         self._set_enabled(False)
 
@@ -271,12 +271,11 @@ class AnalysisRangePanel(QWidget):
         self.clear_event_reference_button.setEnabled(
             not self.unset_event_time_radio.isChecked()
         )
+        formatted = f"{value_s * 1e6:.9f}".rstrip("0").rstrip(".")
         self.event_reference_status_label.setText(
-            self.tr("事件参考已确认：{value:.9f} μs；来源：{source}").format(
-                value=value_s * 1e6,
-                source=source_text,
-            )
+            self.tr("已选择：{value} μs").format(value=formatted)
         )
+        self.event_reference_status_label.setToolTip(source_text or "")
 
     def show_event_reference_unset(self, reason: str) -> None:
         """Present an explicit unset/invalid state without inventing a value."""
@@ -346,9 +345,9 @@ class AnalysisRangePanel(QWidget):
                     f"{channel_name}\n{candidate_s * 1e6:.9f} μs"
                 )
                 label.setToolTip(tooltip)
-                button = QPushButton(self.tr("选择候选"))
+                button = QPushButton(self.tr("选择"))
                 button.setObjectName(f"adoptEventCandidate_{channel_name}")
-                button.setToolTip(tooltip)
+                button.setToolTip(self.tr("采用此起跳时间"))
                 button.clicked.connect(
                     lambda _checked=False, channel=channel_name, value=candidate_s: (
                         self.candidate_adopt_requested.emit(channel, value)

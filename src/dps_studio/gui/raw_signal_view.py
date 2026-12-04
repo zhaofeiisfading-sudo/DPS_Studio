@@ -27,6 +27,22 @@ class _RawCurve(pg.PlotDataItem):  # type: ignore[misc]
         return cast(tuple[Any, Any], self.getOriginalDataset())
 
 
+class _BoundaryOnlyLinearRegionItem(pg.LinearRegionItem):  # type: ignore[misc]
+    """Allow dragging only the vertical border lines, never the shaded interior."""
+
+    def mouseDragEvent(self, ev: Any) -> None:  # noqa: N802 - pyqtgraph API
+        ev.ignore()
+
+    def hoverEvent(self, ev: Any) -> None:  # noqa: N802 - pyqtgraph API
+        self.setMouseHover(False)
+
+    def setMovable(self, m: bool = True) -> None:  # noqa: N802 - pyqtgraph API
+        for line in self.lines:
+            line.setMovable(m)
+        self.movable = m
+        self.setAcceptHoverEvents(False)
+
+
 class RawSignalView(QWidget):
     """Plot loaded channels with display-only μs and mV conversion."""
 
@@ -51,16 +67,19 @@ class RawSignalView(QWidget):
         layout.setContentsMargins(7, 6, 7, 5)
         controls = add_plot_toolbar(layout, spacing=8)
         controls.setContentsMargins(8, 6, 8, 4)
-        controls.addWidget(QLabel(self.tr("显示通道")))
         self.channel_combo = PlotSelector()
         self.channel_combo.setObjectName("rawChannelSelector")
+        self.channel_combo.setAccessibleName(self.tr("通道"))
+        self.channel_combo.setToolTip(self.tr("选择显示通道"))
         self.channel_combo.addItem(self.tr("全部通道"), "__all__")
         self.channel_combo.setEnabled(False)
         self.channel_combo.currentIndexChanged.connect(self._update_visible_curves)
         controls.addWidget(self.channel_combo)
-        fit_button = PlotActionButton(self.tr("全部波形"), "fit_view", show_icon=True)
-        fit_button.clicked.connect(self._fit_waveform)
-        controls.addWidget(fit_button)
+        self.fit_region_button = PlotActionButton(self.tr("框选范围"), "fit_view", show_icon=True)
+        self.fit_region_button.setObjectName("fitRawSelectionButton")
+        self.fit_region_button.setToolTip(self.tr("将视图适配到当前框选范围"))
+        self.fit_region_button.clicked.connect(self._fit_selected_region)
+        controls.addWidget(self.fit_region_button)
         controls.addStretch(1)
         self.dataset_badge = QLabel()
         self.dataset_badge.setProperty("role", "badge")
@@ -77,14 +96,15 @@ class RawSignalView(QWidget):
         controls.addWidget(self.crosshair_readout_label)
         add_plot_legend(self.plot_widget)
         self.plot_widget.setMouseEnabled(x=True, y=True)
-        self.plot_widget.setToolTip(self.tr("滚轮缩放，拖动平移；蓝色边界限定分析范围。"))
-        self.analysis_region = pg.LinearRegionItem(
+        self.plot_widget.setToolTip(self.tr("滚轮缩放，拖动平移；拖动蓝色左右边框调整框选范围。"))
+        self.analysis_region = _BoundaryOnlyLinearRegionItem(
             orientation=pg.LinearRegionItem.Vertical,
             brush=pg.mkBrush(11, 111, 164, 15),
             pen=pg.mkPen("#0b6fa4", width=1.0),
             hoverPen=pg.mkPen("#d55e00", width=4.0),
             movable=True,
         )
+        self.analysis_region.setAcceptHoverEvents(False)
         self.analysis_region.setObjectName("analysisTimeRegion")
         self.analysis_region.setZValue(20)
         self.analysis_region.setVisible(False)
@@ -144,6 +164,15 @@ class RawSignalView(QWidget):
         if self._data_bounds_s is None:
             return
         start_s, end_s = self._data_bounds_s
+        self.plot_widget.setXRange(start_s * 1e6, end_s * 1e6, padding=0.02)
+        self._fit_visible_voltage()
+
+    def _fit_selected_region(self) -> None:
+        region = self._current_region_s()
+        if region is None:
+            self._fit_waveform()
+            return
+        start_s, end_s = region
         self.plot_widget.setXRange(start_s * 1e6, end_s * 1e6, padding=0.02)
         self._fit_visible_voltage()
 

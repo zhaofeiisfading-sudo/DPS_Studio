@@ -193,11 +193,9 @@ def test_quick_analysis_displays_the_cli_velocity(
         np.testing.assert_array_equal(raw[:, index], analysis.continuous_corrected_velocity_m_s)
         np.testing.assert_array_equal(gated[:, index], analysis.corrected_velocity_m_s)
         if index == 2 and source == JUNE:
-            assert expected.pre_event_time_s is not None
-            before_event = analysis.stft_result.time_s < expected.pre_event_time_s
-            assert np.count_nonzero(before_event) > 1
-            np.testing.assert_array_equal(plotted[before_event], 0.0)
-            assert np.any(plotted[~before_event] > 0.0)
+            assert expected.pre_event_time_s is None
+            assert expected.pre_event_enabled is False
+            np.testing.assert_array_equal(plotted, analysis.continuous_corrected_velocity_m_s)
 
     if source == DECEMBER:
         channel = "pdv_channel_1"

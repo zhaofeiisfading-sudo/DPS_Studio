@@ -674,17 +674,30 @@ class AnalysisSession:
         return True
 
     def ensure_default_ridge_search_region(self) -> RidgeSearchRegion:
-        """Create the Production default from full STFT time and validated band."""
+        """Create the Production default from the confirmed analysis range and band."""
         if self.ridge_search_region is not None:
             return self.ridge_search_region
         if not self.stft_results or self.run_configuration is None:
             raise RuntimeError("A valid STFT and run configuration are required.")
-        time_start = max(
+        stft_start = max(
             float(result.time_s[0]) for result in self.stft_results.values()
         )
-        time_end = min(
+        stft_end = min(
             float(result.time_s[-1]) for result in self.stft_results.values()
         )
+        time_start, time_end = stft_start, stft_end
+        if self.analysis_range is not None:
+            time_tolerance = max(stft_end - stft_start, 1.0) * 1.0e-12
+            clamped_start = max(self.analysis_range.start_time_s, stft_start)
+            clamped_end = min(self.analysis_range.end_time_s, stft_end)
+            if clamped_start < clamped_end and all(
+                np.any(
+                    (result.time_s >= clamped_start - time_tolerance)
+                    & (result.time_s <= clamped_end + time_tolerance)
+                )
+                for result in self.stft_results.values()
+            ):
+                time_start, time_end = clamped_start, clamped_end
         frequency_axis_min = max(
             float(result.frequency_hz[0]) for result in self.stft_results.values()
         )

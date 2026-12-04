@@ -306,9 +306,9 @@ def test_new_usability_controls_have_finished_english_translations(
         assert window.analysis_range_panel.full_range_button.text() == "Reset"
         assert (
             window.analysis_range_panel.detect_candidates_button.text()
-            == "Detect Candidates"
+            == "Detect Onset"
         )
-        assert window.analysis_range_panel.candidate_heading.text() == "Event candidates"
+        assert window.analysis_range_panel.candidate_heading.text() == "Onset candidates"
         assert window.acceleration_view.acceleration_method_combo.itemText(0) == "Raw difference"
         assert window.acceleration_view.acceleration_method_combo.itemText(1) == "Local linear fit"
         assert window.export_acceleration_check.text() == "Acceleration CSV"

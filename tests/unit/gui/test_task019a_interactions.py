@@ -169,13 +169,10 @@ def test_velocity_hides_only_its_builtin_auto_button_and_has_top_controls(
         assert not window.ridge_view.plot_widget.plotItem.buttonsHidden
         assert not window.spectrogram_view.plot_widget.plotItem.buttonsHidden
         assert window.velocity_view.fit_analysis_range_button.text() == (
-            "分析范围"
+            "框选范围"
         )
-        assert window.velocity_view.fit_result_range_button.text() == (
-            "全部结果"
-        )
+        assert window.velocity_view.fit_result_range_button.isHidden()
         assert window.velocity_view.fit_analysis_range_button.toolTip()
-        assert window.velocity_view.fit_result_range_button.toolTip()
     finally:
         window.close()
         window.deleteLater()
@@ -352,16 +349,11 @@ def test_task019a_controls_have_complete_english_translations(
         assert window.export_event_time_origin_radio.text() == "Event = 0"
         assert window.export_absolute_time_origin_radio.text() == "Absolute time"
         assert window.velocity_view.fit_analysis_range_button.text() == (
-            "Analysis range"
+            "Selected Range"
         )
-        assert window.velocity_view.fit_result_range_button.text() == (
-            "Full range"
-        )
+        assert window.velocity_view.fit_result_range_button.isHidden()
         assert window.velocity_view.fit_analysis_range_button.toolTip() == (
-            "Fit the view to the configured analysis time range."
-        )
-        assert window.velocity_view.fit_result_range_button.toolTip() == (
-            "Fit the view to the currently displayed valid velocity results."
+            "Fit view to the selected range."
         )
     finally:
         window.close()

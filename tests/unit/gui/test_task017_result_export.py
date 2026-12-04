@@ -167,7 +167,7 @@ def test_export_controls_are_translated_in_english(qapp: QApplication) -> None:
             "velocity_display.csv, run_summary.json, and spectrogram_ridge.png."
         )
         assert window.export_include_pre_event_check.text() == (
-            "Include pre-event plateau"
+            "Use pre-onset plateau"
         )
     finally:
         window.close()

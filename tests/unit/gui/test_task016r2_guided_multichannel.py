@@ -336,6 +336,7 @@ def test_guided_velocity_display_matches_bundle_and_preserves_formal_data(
         session = window.analysis_session
         stft = session.stft_results["pdv_channel_1"]
         session.set_event_reference_time_s(float(stft.time_s[12]))
+        window._sync_export_time_origin_controls()
         session.set_display_velocity_configuration(
             enabled=True,
             pre_event_display_velocity_m_s=0.0,
