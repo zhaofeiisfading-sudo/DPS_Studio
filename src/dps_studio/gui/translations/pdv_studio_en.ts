@@ -256,7 +256,7 @@
         </message>
         <message>
             <source>自动</source>
-            <translation type="vanished">Automatic</translation>
+            <translation>Auto</translation>
         </message>
         <message>
             <location filename="../analysis_range.py" line="81" />
@@ -5280,10 +5280,6 @@ Output directory:
         <message>
             <source>终点</source>
             <translation>End</translation>
-        </message>
-        <message>
-            <source>自动</source>
-            <translation>Auto</translation>
         </message>
         <message>
             <source>起跳点判断</source>
