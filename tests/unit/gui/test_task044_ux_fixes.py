@@ -173,7 +173,8 @@ def test_quick_analysis_displays_the_cli_velocity(
     if source == DECEMBER:
         assert retry["accepted"] and retry["baseline_measured_fraction"] < 0.05
         assert retry["final_measured_fraction"] >= 0.15
-        assert retry["selected_min_freq_hz"] > session.ridge_search_region.frequency_min_hz
+        assert retry["selected_min_freq_hz"] > retry["baseline_min_freq_hz"]
+        assert retry["selected_min_freq_hz"] == session.ridge_search_region.frequency_min_hz
 
     exported = np.genfromtxt(bundle / "velocity_display.csv", delimiter=",", names=True)
     raw = np.genfromtxt(bundle / "velocity_raw.csv", delimiter=",", skip_header=1)
@@ -181,7 +182,9 @@ def test_quick_analysis_displays_the_cli_velocity(
     config = session.run_configuration
     for index, (name, analysis) in enumerate(session.channel_analyses.items(), 1):
         assert window.velocity_view.select_result_target("automatic", name)
-        time_us, plotted = window.velocity_view.display_curve.getData()
+        curve = window.velocity_view.display_curve
+        assert curve is not None
+        time_us, plotted = curve.getData()
         expected = build_display_velocity_curve(
             analysis,
             pre_event_display_enabled=config.enable_pre_event_display,

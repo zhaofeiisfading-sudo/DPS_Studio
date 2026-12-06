@@ -5328,6 +5328,14 @@ Output directory:
             <source>普通 STFT</source>
             <translation>Plain STFT</translation>
         </message>
+        <message>
+            <source>警告：0 有效帧</source>
+            <translation>Warning: 0 measured frames</translation>
+        </message>
+        <message>
+            <source>完成 · 自动调频 {bands} GHz</source>
+            <translation>Done · Auto band {bands} GHz</translation>
+        </message>
     </context>
     <context>
         <name>MainWindow</name>

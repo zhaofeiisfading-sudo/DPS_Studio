@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 import numpy as np
 
@@ -78,6 +78,24 @@ _EXPECTED_SAMPLE_RATE_MIN_HZ = 1.0e8
 _EXPECTED_SAMPLE_RATE_MAX_HZ = 1.0e12
 
 
+class BatchChannelAudit(TypedDict):
+    measured_frames: int
+    total_frames: int
+    min_freq_hz: float
+    max_freq_hz: float
+
+
+class BatchItemResult(TypedDict):
+    source_path: str
+    output_directory: str
+    status: str
+    channels: dict[str, BatchChannelAudit]
+    band_adjusted: bool
+    warnings: list[str]
+    adjusted_channels: NotRequired[list[str]]
+    error: NotRequired[str]
+
+
 def _parser() -> argparse.ArgumentParser:
     invoked_as = Path(sys.argv[0]).stem
     program = invoked_as if invoked_as in {"pdv", "dps-studio"} else "dps-studio"
@@ -124,7 +142,7 @@ def _parser() -> argparse.ArgumentParser:
         dest="auto_band_retry",
         action="store_false",
         default=None,
-        help="Disable automatic stepped low-frequency band retry.",
+        help="Disable automatic lower and upper search-band retries.",
     )
     analyze.add_argument("--window-length", dest="window_length_samples", type=int)
     analyze.add_argument("--overlap", dest="overlap_samples", type=int)
@@ -534,7 +552,6 @@ def _analyze(
         raise ValueError("A positive acceleration fit window requires acceleration export.")
     include_full_diagnostics = optional_bool(resolved_config, "full_diagnostics") is True
 
-    explicit_min_freq = optional_number(resolved_config, "minimum_frequency_hz") is not None
     auto_band_retry_opt = optional_bool(resolved_config, "auto_band_retry")
 
     parameters = build_analysis_run_parameters(
@@ -542,6 +559,8 @@ def _analyze(
         base_vacuum_wavelength_m=experiment.vacuum_wavelength_m,
         overrides=analysis_overrides(resolved_config),
     )
+    explicit_min_freq = parameters.overrides.minimum_frequency_hz is not None
+    explicit_max_freq = parameters.overrides.maximum_frequency_hz is not None
     stfts = compute_configuration_stfts(
         records,
         window_length_samples=parameters.window_length_samples,
@@ -551,13 +570,14 @@ def _analyze(
         detrend=stft_detrend,
     )
     region = _search_region(stfts, parameters, start, end)
+
     def evaluate_band(
-        channels: Mapping[str, STFTResult], minimum_frequency_hz: float,
+        channels: Mapping[str, STFTResult], minimum_frequency_hz: float, maximum_frequency_hz: float,
     ) -> dict[str, ChannelAnalysis]:
         return _evaluate_band(
             stfts=channels,
             minimum_frequency_hz=minimum_frequency_hz,
-            maximum_frequency_hz=region.frequency_max_hz,
+            maximum_frequency_hz=maximum_frequency_hz,
             time_start_s=region.time_start_s,
             time_end_s=region.time_end_s,
             reference=reference,
@@ -569,15 +589,19 @@ def _analyze(
         )
 
     disabled_reason = None
-    if explicit_min_freq:
-        disabled_reason = "explicit_minimum_frequency_hz"
-    elif auto_band_retry_opt is False:
+    if auto_band_retry_opt is False:
         disabled_reason = "disabled_by_caller"
+    elif explicit_min_freq and explicit_max_freq:
+        disabled_reason = "explicit_minimum_frequency_hz"
     analyses, channel_bounds, retry_report = run_auto_band_retry(
-        analyses=evaluate_band(stfts, region.frequency_min_hz),
+        analyses=evaluate_band(stfts, region.frequency_min_hz, region.frequency_max_hz),
         minimum_frequency_hz=region.frequency_min_hz,
         maximum_frequency_hz=region.frequency_max_hz,
-        evaluate_channel=lambda name, low_hz: evaluate_band({name: stfts[name]}, low_hz)[name],
+        evaluate_channel_band=lambda name, low_hz, high_hz: evaluate_band(
+            {name: stfts[name]}, low_hz, high_hz,
+        )[name],
+        allow_low_retry=not explicit_min_freq,
+        allow_upper_expand=not explicit_max_freq,
         disabled_reason=disabled_reason,
     )
 
@@ -738,6 +762,7 @@ def run_batch_analysis(
     pattern: str = "*.csv",
     *,
     progress_callback: Callable[[int, int, Path, str, str], None] | None = None,
+    item_callback: Callable[[int, int, BatchItemResult], None] | None = None,
     cancel_check: Callable[[], bool] | None = None,
     error_callback: Callable[[Path, Exception], None] | None = None,
 ) -> dict[str, Any]:
@@ -750,7 +775,7 @@ def run_batch_analysis(
     if summary_path.exists() or summary_path.is_symlink():
         raise FileExistsError(f"Batch summary already exists: {summary_path}")
     stems = Counter(source.stem.casefold() for source in sources)
-    items: list[dict[str, object]] = []
+    items: list[BatchItemResult] = []
     failed = 0
     cancelled = False
     for index, source in enumerate(sources, start=1):
@@ -763,7 +788,7 @@ def run_batch_analysis(
                 raise ValueError(f"Output stem {source.stem!r} is reserved for the batch summary.")
             if stems[source.stem.casefold()] > 1:
                 raise ValueError(f"Multiple batch inputs share output stem {source.stem!r}.")
-            _analyze(
+            report = _analyze(
                 source,
                 destination,
                 config,
@@ -772,28 +797,46 @@ def run_batch_analysis(
             )
         except _COMMAND_ERRORS as exc:
             failed += 1
-            items.append(
-                {
-                    "source_path": str(source),
-                    "output_directory": str(destination),
-                    "status": "failed",
-                    "error": str(exc),
-                }
-            )
+            item: BatchItemResult = {
+                "source_path": str(source),
+                "output_directory": str(destination),
+                "status": "failed",
+                "error": str(exc),
+                "channels": {},
+                "band_adjusted": False,
+                "warnings": [],
+            }
             if error_callback is not None:
                 error_callback(source, exc)
-            if progress_callback is not None:
-                progress_callback(index, len(sources), source, "failed", str(exc))
         else:
-            items.append(
-                {
-                    "source_path": str(source),
-                    "output_directory": str(destination),
-                    "status": "ok",
+            channels: dict[str, BatchChannelAudit] = {}
+            for name, (low_hz, high_hz) in report.channel_frequency_bounds_hz.items():
+                curve = report.display_curves[name]
+                channels[name] = {
+                    "measured_frames": curve.measured_frames,
+                    "total_frames": curve.total_frames,
+                    "min_freq_hz": low_hz,
+                    "max_freq_hz": high_hz,
                 }
-            )
-            if progress_callback is not None:
-                progress_callback(index, len(sources), source, "ok", str(destination))
+            adjusted = report.auto_band_retry.get("adjusted_channels")
+            adjusted_channels = [
+                name for name in channels if isinstance(adjusted, list) and name in adjusted
+            ]
+            item = {
+                "source_path": str(source),
+                "output_directory": str(report.output_directory),
+                "status": "ok",
+                "channels": channels,
+                "band_adjusted": bool(adjusted_channels),
+                "adjusted_channels": adjusted_channels,
+                "warnings": list(report.warnings),
+            }
+        items.append(item)
+        if progress_callback is not None:
+            detail = item.get("error", item["output_directory"])
+            progress_callback(index, len(sources), source, item["status"], detail)
+        if item_callback is not None:
+            item_callback(index, len(sources), item)
     succeeded = sum(1 for item in items if item["status"] == "ok")
     summary: dict[str, Any] = {
         "command": "batch",

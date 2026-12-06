@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from dps_studio.core.workflow import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_dual_analyses() -> dict:
+def _make_dual_analyses() -> Mapping[str, ChannelAnalysis]:
     sample_rate_hz = 20.0e9
     time_s = 100.0e-9 + np.arange(4096, dtype=np.float64) / sample_rate_hz
     active = (time_s >= 140.0e-9) & (time_s <= 260.0e-9)
@@ -179,7 +180,8 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     np.testing.assert_array_equal(curve.values[before_cand], 0.0)
     assert np.all(np.isfinite(curve.values))
     assert curve.backfilled_frame_count == 0
-    assert curve.held_intervals == ((cand_idx, base - 1), (base + 19, n - 1))
+    assert curve.held_intervals == ((cand_idx, base - 1),)
+    assert curve.trailing_zeroed_intervals == ((base + 19, n - 1),)
     assert (base + 10, base + 15) in curve.suppressed_working_intervals
 
     # Endpoints preserved & interior [1,2,1]/4 smoothed for measured segments
@@ -198,7 +200,7 @@ def test_build_display_velocity_curve_smoothing_bridging_and_platform() -> None:
     assert curve.values[base + 16] == pytest.approx(300.0)
     assert curve.values[base + 17] == pytest.approx(320.0)
     assert curve.values[base + 18] == pytest.approx(300.0)
-    np.testing.assert_array_equal(curve.values[base + 19 :], 300.0)
+    np.testing.assert_array_equal(curve.values[base + 19 :], 0.0)
 
 
 def test_zero_measured_with_only_boundary_peaks_uses_explicit_placeholder() -> None:
@@ -240,11 +242,12 @@ def test_zero_measured_keeps_dominant_coherent_working_segment() -> None:
     curve = build_display_velocity_curve(synthetic, use_gated_gapless=True)
     raw = synthetic.continuous_corrected_velocity_m_s
     assert curve.backfilled_intervals == ((20, 29),)
-    assert curve.held_intervals == ((0, 19), (30, n - 1))
+    assert curve.held_intervals == ((0, 19),)
+    assert curve.trailing_zeroed_intervals == ((30, n - 1),)
     assert curve.no_support_intervals == ()
     np.testing.assert_array_equal(curve.values[:20], raw[20])
     np.testing.assert_array_equal(curve.values[20:30], raw[20:30])
-    np.testing.assert_array_equal(curve.values[30:], raw[29])
+    np.testing.assert_array_equal(curve.values[30:], 0.0)
 
 
 def test_candidate_hides_pre_shock_measured_blip_and_preserves_fast_front(tmp_path: Path) -> None:
@@ -323,10 +326,11 @@ def test_internal_gap_keeps_coherent_ridge_and_suppresses_boundary_and_spike() -
     assert curve.pre_event_source == "manual"
     assert curve.bridged_intervals == ((30, 35), (40, 41))
     assert curve.backfilled_intervals == ((36, 39),)
-    assert curve.held_intervals == ((50, n - 1),)
+    assert curve.held_intervals == ()
+    assert curve.trailing_zeroed_intervals == ((50, n - 1),)
     assert curve.suppressed_working_intervals == ((30, 35), (40, 41), (50, n - 1))
     np.testing.assert_array_equal(curve.values[36:40], raw[36:40])
-    np.testing.assert_array_equal(curve.values[50:], 650.0)
+    np.testing.assert_array_equal(curve.values[50:], 0.0)
     assert np.all((curve.values[30:42] > 600.0) & (curve.values[30:42] < 800.0))
 
 
@@ -357,8 +361,8 @@ def test_plain_stft_display_rejects_dc_sidelobes_and_keeps_real_beats(
     np.testing.assert_array_equal(curve.values[frames < 190e-9], 0.0)
     middle = int(np.searchsorted(frames, 350e-9))
     assert curve.values[middle] == pytest.approx(analysis.corrected_velocity_m_s[middle], rel=0.03)
-    assert curve.held_intervals[-1][1] == frames.size - 1
-    assert np.ptp(curve.values[frames > 520e-9]) == 0.0
+    assert curve.trailing_zeroed_intervals[-1][1] == frames.size - 1
+    np.testing.assert_array_equal(curve.values[frames > 520e-9], 0.0)
     assert curve.values[-1] != pytest.approx(analysis.corrected_velocity_m_s[-1], abs=2.0)
     for kind, path, expected in (
         ("raw", report.velocity_raw_csv_path, analysis.continuous_corrected_velocity_m_s),
@@ -371,6 +375,81 @@ def test_plain_stft_display_rejects_dc_sidelobes_and_keeps_real_beats(
     assert summary["display_processing"][name]["dc_leakage_intervals"] == [
         list(interval) for interval in curve.dc_leakage_intervals
     ]
+
+
+@pytest.mark.parametrize(("prominence_db", "expected_backfill"), [(5.0, True), (4.9, False)])
+def test_short_gap_preserves_prominent_anchor_connected_samples(
+    prominence_db: float, expected_backfill: bool,
+) -> None:
+    analysis = _make_dual_analyses()["pdv_channel_1"]
+    n = analysis.stft_result.time_s.size
+    working = np.full(n, 0.234375e9)
+    working[32:37] = [1.4e9, 1.46e9, 2.5e9, 1.56e9, 1.6e9]
+    states = [SignalState.NO_DETECTABLE_BEAT] * n
+    states[31] = states[37] = SignalState.MEASURED
+    corrected = np.full(n, np.nan)
+    corrected[31], corrected[37] = 800.0, 950.0
+    measured_frequencies = np.full(n, np.nan)
+    measured_frequencies[31], measured_frequencies[37] = 1.3e9, 1.7e9
+    analysis = _with_synthetic_states(
+        _with_working_frequency(analysis, working), states, corrected,
+        measured_freq_hz=measured_frequencies,
+    )
+    analysis = replace(analysis, signal_detection_result=replace(
+        analysis.signal_detection_result, peak_to_background_db=np.full(n, prominence_db),
+    ))
+    curve = build_display_velocity_curve(
+        analysis, pre_event_display_enabled=False, use_gated_gapless=True,
+    )
+    if expected_backfill:
+        assert curve.backfilled_intervals == ((32, 33), (35, 36))
+        assert curve.bridged_intervals == ((34, 34),)
+        corrected_working = analysis.continuous_corrected_velocity_m_s
+        np.testing.assert_array_equal(curve.values[32:34], corrected_working[32:34])
+        np.testing.assert_array_equal(curve.values[35:37], corrected_working[35:37])
+        assert curve.values[34] == pytest.approx((corrected_working[33] + corrected_working[35]) / 2)
+    else:
+        assert curve.backfilled_intervals == ()
+        assert curve.bridged_intervals == ((32, 36),)
+        np.testing.assert_allclose(curve.values[32:37], np.linspace(800.0, 950.0, 7)[1:-1])
+
+
+@pytest.mark.parametrize(
+    ("tail_frames", "pre_event_enabled", "zeroed"), [(5, True, False), (6, True, True), (6, False, False)],
+)
+def test_trailing_display_zeroes_only_long_unsupported_suffix(
+    tmp_path: Path, tail_frames: int, pre_event_enabled: bool, zeroed: bool,
+) -> None:
+    name = "pdv_channel_1"
+    analysis = _make_dual_analyses()[name]
+    n = analysis.stft_result.time_s.size
+    start = n - tail_frames
+    states = [SignalState.MEASURED] * (start - 3) + [SignalState.NO_DETECTABLE_BEAT] * (tail_frames + 3)
+    working = np.full(n, 0.234375e9)
+    working[start - 3:start] = [1.05e9, 1.02e9, 1.0e9]
+    analysis = _without_candidate(_with_synthetic_states(
+        _with_working_frequency(analysis, working), states, np.full(n, 800.0),
+    ))
+    report = export_result_bundle(ResultBundleOptions(
+        tmp_path, ResultAnalysisMode.AUTOMATIC, {name: analysis},
+        pre_event_display_enabled=pre_event_enabled, use_gated_gapless_display=True,
+    ))
+    curve = report.display_curves[name]
+    interval = ((start, n - 1),)
+    assert curve.backfilled_intervals == ((start - 3, start - 1),)
+    assert curve.trailing_zeroed_intervals == (interval if zeroed else ())
+    assert curve.held_intervals == (() if zeroed else interval)
+    np.testing.assert_array_equal(curve.values[start - 3:start], analysis.continuous_corrected_velocity_m_s[start - 3:start])
+    np.testing.assert_array_equal(curve.values[start:], 0.0 if zeroed else curve.values[start - 1])
+    with report.velocity_gated_csv_path.open(encoding="utf-8", newline="") as handle:
+        gated = [row["ch1_gated_velocity_m_s"] for row in csv.DictReader(handle)]
+    assert gated[start - 3:] == [""] * (tail_frames + 3)
+    processing = json.loads(report.run_summary_json_path.read_text(encoding="utf-8"))[
+        "display_processing"
+    ][name]
+    assert processing["trailing_zeroed_intervals"] == ([list(interval[0])] if zeroed else [])
+    assert processing["trailing_zeroed_frame_count"] == (tail_frames if zeroed else 0)
+    assert processing["trailing_zero_display_velocity_m_s"] == (0.0 if zeroed else None)
 
 
 @pytest.mark.parametrize(("filename", "has_early_blip", "has_tail"), [
@@ -425,8 +504,14 @@ def test_real_display_bundle_preserves_gated_and_raw(
     if has_tail:
         last = np.flatnonzero(measured)[-1]
         assert np.max(np.abs(np.diff(raw[last:]))) > 1000.0
-        assert np.max(np.abs(np.diff(display[last:]))) < 30.0
-        assert curve.held_intervals[-1][1] == display.size - 1
+        if curve.trailing_zeroed_intervals:
+            (start, end), = curve.trailing_zeroed_intervals
+            assert end == display.size - 1
+            np.testing.assert_array_equal(display[start:], 0.0)
+            assert np.all(np.abs(np.diff(display[last:start])) < 30.0)
+        else:
+            assert np.max(np.abs(np.diff(display[last:]))) < 30.0
+            assert curve.held_intervals[-1][1] == display.size - 1
     summary = json.loads(report.run_summary_json_path.read_text(encoding="utf-8"))
     assert summary["stft_and_ridge"][name]["detrend_applied"] is True
     assert summary["display_processing"][name]["pre_event_measured_frames"] == int(np.count_nonzero(before & measured))

@@ -2231,12 +2231,6 @@ class MainWindow(QMainWindow):
             "measurement_angle_deg": math.degrees(correction.measurement_angle_rad),
             "window_material": correction.window_material.value,
             "profile": params.base_profile.profile_id.value,
-            "window_name": params.window_name,
-            "window_length_samples": params.window_length_samples,
-            "overlap_samples": params.overlap_samples,
-            "nfft": params.nfft,
-            "minimum_frequency_hz": params.minimum_frequency_hz,
-            "maximum_frequency_hz": params.maximum_frequency_hz,
             "pre_event_display": config.enable_pre_event_display,
             "preprocess_filter": preproc.filter_type.value,
             "preprocess_order": preproc.filter_order,
@@ -2244,6 +2238,13 @@ class MainWindow(QMainWindow):
             "preprocess_demean": preproc.demean,
             "stft_detrend": config.stft_detrend,
         }
+        for key in (
+            "window_name", "window_length_samples", "overlap_samples", "nfft",
+            "minimum_frequency_hz", "maximum_frequency_hz",
+        ):
+            value = getattr(params.overrides, key)
+            if value is not None:
+                out[key] = value
         if preproc.low_cutoff_hz is not None:
             out["preprocess_low_freq_hz"] = preproc.low_cutoff_hz
         if preproc.high_cutoff_hz is not None:

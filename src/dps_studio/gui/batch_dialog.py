@@ -30,14 +30,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dps_studio.cli import discover_batch_inputs, run_batch_analysis
+from dps_studio.cli import BatchItemResult, discover_batch_inputs, run_batch_analysis
 from dps_studio.cli_config import TIME_SCALES, VOLTAGE_SCALES, read_config
 
 
 class _BatchWorkerThread(QThread):
     """Execute run_batch_analysis off the GUI thread."""
 
-    item_completed = Signal(int, int, str, str, str)
+    item_completed = Signal(int, int, object)
     finished_summary = Signal(object)
     failed_error = Signal(str)
 
@@ -67,9 +67,7 @@ class _BatchWorkerThread(QThread):
                 self._output_dir,
                 self._config,
                 self._pattern,
-                progress_callback=lambda idx, total, src, status, detail: (
-                    self.item_completed.emit(idx, total, src.name, status, detail)
-                ),
+                item_callback=lambda idx, total, item: self.item_completed.emit(idx, total, item),
                 cancel_check=self._cancel_event.is_set,
             )
         except Exception as exc:
@@ -403,12 +401,25 @@ class BatchAnalysisDialog(QDialog):
             self.status_label.setText(self.tr("正在取消后续文件…"))
             self.cancel_button.setEnabled(False)
 
-    def _on_item_completed(self, index: int, total: int, name: str, status: str, detail: str) -> None:
+    def _on_item_completed(self, index: int, total: int, item: BatchItemResult) -> None:
         row = self.results_table.rowCount()
         self.results_table.insertRow(row)
-        out_name = Path(detail).name if status == "ok" else "—"
-        note = self.tr("完成") if status == "ok" else detail
-        values = (name, status.upper(), out_name, note)
+        status = item["status"]
+        out_name = Path(item["output_directory"]).name if status == "ok" else "—"
+        channels = item["channels"]
+        if status != "ok":
+            note = item.get("error", "")
+        elif any(channel["measured_frames"] == 0 for channel in channels.values()):
+            note = self.tr("警告：0 有效帧")
+        elif item["band_adjusted"]:
+            bands = dict.fromkeys(
+                f"{channels[name]['min_freq_hz'] / 1e9:g}–{channels[name]['max_freq_hz'] / 1e9:g}"
+                for name in item.get("adjusted_channels", ())
+            )
+            note = self.tr("完成 · 自动调频 {bands} GHz").format(bands=" / ".join(bands))
+        else:
+            note = self.tr("完成")
+        values = (Path(item["source_path"]).name, status.upper(), out_name, note)
         for col, text in enumerate(values):
             self.results_table.setItem(row, col, QTableWidgetItem(text))
         self.progress_bar.setValue(index)

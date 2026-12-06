@@ -17,7 +17,6 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import get_window  # type: ignore[import-untyped]
 
 from dps_studio import __version__
 from dps_studio.core.export.models import (
@@ -32,6 +31,7 @@ from dps_studio.core.physics.dechirp import DechirpResult
 from dps_studio.core.quality import SignalState, estimate_dolan_velocity_uncertainty
 from dps_studio.core.workflow import PRE_EVENT_DISPLAY_ORIGIN
 from dps_studio.core.workflow.acceleration import acceleration_metadata, channel_acceleration
+from dps_studio.core.workflow.dc_leakage import dc_leakage_mask
 from dps_studio.core.workflow.models import ChannelAnalysis
 
 
@@ -40,6 +40,7 @@ DEFAULT_MAX_BRIDGE_GAP_FRAMES = 5
 _DISPLAY_MINIMUM_WORKING_RUN_FRAMES = 3
 _DISPLAY_WINDOW_SCALE_MULTIPLIER = 2.0
 _DISPLAY_GAP_CHORD_FRACTION = 0.25
+_DISPLAY_SHORT_GAP_MIN_PEAK_TO_BACKGROUND_DB = 5.0
 
 _PDV_CHANNEL_RE = re.compile(r"^pdv_channel_(\d+)$")
 _INVALID_FILENAME_CHARS = frozenset('<>:"/\\|?*')
@@ -106,6 +107,7 @@ class DisplayVelocityCurveResult:
     pre_event_intervals: tuple[tuple[int, int], ...] = ()
     pre_event_measured_frames: int = 0
     dc_leakage_intervals: tuple[tuple[int, int], ...] = ()
+    trailing_zeroed_intervals: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +158,8 @@ class ResultBundleReport:
     channel_tokens: Mapping[str, str]
     display_curves: Mapping[str, DisplayVelocityCurveResult]
     warnings: tuple[str, ...]
+    channel_frequency_bounds_hz: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    auto_band_retry: Mapping[str, object] = field(default_factory=dict)
 
 
 def channel_token(channel_name: str) -> str:
@@ -207,11 +211,10 @@ def _gap_working_support(
     measured_frequency_hz: NDArray[np.float64],
     working_frequency_hz: NDArray[np.float64],
     eligible: NDArray[np.bool_],
+    peak_to_background_db: NDArray[np.float64],
     step_hz: float,
     max_bridge_gap_frames: int,
 ) -> NDArray[np.intp]:
-    if len(anchors) == 2 and gap.size <= max_bridge_gap_frames:
-        return gap[:0]
     working = working_frequency_hz[gap]
     valid = eligible[gap]
     if anchors:
@@ -221,6 +224,18 @@ def _gap_working_support(
         # anchor, use a fixed envelope so late noise cannot pull the tail away.
         tolerance_hz = max(step_hz, _DISPLAY_GAP_CHORD_FRACTION * float(np.ptp(anchor_frequency)))
         valid &= np.abs(working - chord) <= tolerance_hz
+    if len(anchors) == 2 and gap.size <= max_bridge_gap_frames:
+        valid &= peak_to_background_db[gap] >= _DISPLAY_SHORT_GAP_MIN_PEAK_TO_BACKGROUND_DB
+        connected = np.zeros(gap.size, dtype=np.bool_)
+        offsets = range(gap.size)
+        for anchor, order in zip(anchors, (offsets, offsets[::-1]), strict=True):
+            previous = measured_frequency_hz[anchor]
+            for offset in order:
+                if not valid[offset] or abs(working[offset] - previous) > step_hz:
+                    break
+                connected[offset] = True
+                previous = working[offset]
+        return gap[connected]
     runs = _coherent_working_runs(valid, working, step_hz)
     if not runs:
         return gap[:0]
@@ -228,34 +243,6 @@ def _gap_working_support(
         start, end = max(runs, key=lambda run: run[1] - run[0])
         return gap[start : end + 1]
     return np.concatenate([gap[start : end + 1] for start, end in runs])
-
-
-def _display_dc_leakage(
-    analysis: ChannelAnalysis, in_window: NDArray[np.bool_],
-) -> NDArray[np.bool_]:
-    """Identify sustained ridge peaks explained by the windowed DC spectrum."""
-    stft = analysis.stft_result
-    leakage = np.zeros(stft.time_s.size, dtype=np.bool_)
-    if stft.detrend_applied:
-        return leakage
-
-    bins = analysis.signal_detection_result.peak_bin_index
-    frames = np.flatnonzero(in_window & (bins >= 0) & (bins < stft.frequency_hz.size))
-    window = get_window(stft.window_name, stft.window_length_samples)
-    response = np.fft.rfft(window, n=stft.nfft) / window.sum()
-    neighbors = np.clip(bins[frames, None] + np.arange(-1, 2), 0, response.size - 1)
-    observed = stft.spectrum[neighbors, frames[:, None]]
-    predicted = stft.spectrum[0, frames, None] * response[neighbors]
-    # A constant input scaled by the frame's DC coefficient predicts the
-    # magnitude and phase of each sidelobe. Compare power over three bins.
-    predicted_power = np.sum(np.abs(predicted) ** 2, axis=1)
-    residual_power = np.sum(np.abs(observed - predicted) ** 2, axis=1)
-    matching = leakage.copy()
-    matching[frames] = (predicted_power > 0.0) & (residual_power <= predicted_power)
-    for start, end in _contiguous_true_runs(matching):
-        if end - start + 1 >= _DISPLAY_MINIMUM_WORKING_RUN_FRAMES:
-            leakage[start : end + 1] = True
-    return leakage
 
 
 def build_display_velocity_curve(
@@ -340,7 +327,7 @@ def build_display_velocity_curve(
             pre_event_measured_frames=int(np.count_nonzero(measured & pre_event)),
         )
 
-    dc_leakage = _display_dc_leakage(analysis, in_window)
+    dc_leakage = dc_leakage_mask(analysis, in_window)
     display_measured = measured & ~dc_leakage
 
     manual_ref = detection.manual_event_reference_time_s
@@ -396,6 +383,7 @@ def build_display_velocity_curve(
     backfilled = np.zeros(total_frames, dtype=np.bool_)
     bridged = np.zeros(total_frames, dtype=np.bool_)
     held = np.zeros(total_frames, dtype=np.bool_)
+    trailing_zeroed = np.zeros(total_frames, dtype=np.bool_)
     no_support = np.zeros(total_frames, dtype=np.bool_)
     for start, end in _contiguous_true_runs(active & ~display_measured):
         gap = np.arange(start, end + 1)
@@ -403,7 +391,8 @@ def build_display_velocity_curve(
         right = [end + 1] if end + 1 < total_frames and display_measured[end + 1] else []
         working_support = _gap_working_support(
             gap, left + right, time_s, detection.refined_frequency_hz,
-            working_frequency, eligible, step_hz, max_bridge_gap_frames,
+            working_frequency, eligible, detection.peak_to_background_db, step_hz,
+            max_bridge_gap_frames,
         )
         backfilled[working_support] = True
         work[working_support] = continuous[working_support]
@@ -413,9 +402,14 @@ def build_display_velocity_curve(
             no_support[gap] = True
             continue
         work[gap] = np.interp(time_s[gap], time_s[support], work[support])
+        if not right and pre_event_display_enabled:
+            tail_gap = gap[gap > support[-1]]
+            if tail_gap.size > max_bridge_gap_frames:
+                work[tail_gap] = pre_event_display_velocity_m_s
+                trailing_zeroed[tail_gap] = True
         interior = (gap > support[0]) & (gap < support[-1])
         bridged[gap] = interior & ~backfilled[gap]
-        held[gap] = ~interior & ~backfilled[gap]
+        held[gap] = ~interior & ~backfilled[gap] & ~trailing_zeroed[gap]
 
     bridged_intervals = _contiguous_true_runs(bridged)
     return DisplayVelocityCurveResult(
@@ -439,6 +433,7 @@ def build_display_velocity_curve(
         pre_event_intervals=_contiguous_true_runs(pre_event),
         pre_event_measured_frames=int(np.count_nonzero(measured & pre_event)),
         dc_leakage_intervals=_contiguous_true_runs(dc_leakage),
+        trailing_zeroed_intervals=_contiguous_true_runs(trailing_zeroed),
     )
 
 
@@ -655,6 +650,11 @@ def export_result_bundle(options: ResultBundleOptions) -> ResultBundleReport:
         channel_tokens=tokens,
         display_curves=display_curves,
         warnings=tuple(warnings_list),
+        channel_frequency_bounds_hz={
+            name: (analysis.ridge_result.minimum_frequency_hz, analysis.ridge_result.maximum_frequency_hz)
+            for name, analysis in channels.items()
+        },
+        auto_band_retry=options.auto_band_retry,
     )
 
 
@@ -1014,6 +1014,11 @@ def _build_run_summary(
             "backfilled_frame_count": curve.backfilled_frame_count,
             "backfilled_intervals": [[s, e] for s, e in curve.backfilled_intervals],
             "held_intervals": [[s, e] for s, e in curve.held_intervals],
+            "trailing_zeroed_intervals": [[s, e] for s, e in curve.trailing_zeroed_intervals],
+            "trailing_zeroed_frame_count": sum(e - s + 1 for s, e in curve.trailing_zeroed_intervals),
+            "trailing_zero_display_velocity_m_s": (
+                options.pre_event_display_velocity_m_s if curve.trailing_zeroed_intervals else None
+            ),
             "no_support_intervals": [[s, e] for s, e in curve.no_support_intervals],
             "no_support_display_velocity_m_s": options.pre_event_display_velocity_m_s,
             "suppressed_working_intervals": [[s, e] for s, e in curve.suppressed_working_intervals],

@@ -33,7 +33,7 @@ _GITHUB_CONTENT_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+github
 _VERSION = re.compile(r"[vV]?([0-9]+)\.([0-9]+)\.([0-9]+)")
 _SHA256 = r"[0-9a-fA-F]{64}"
 _CHUNK_SIZE = 256 * 1024
-_NETWORK_TIMEOUT = 5
+_NETWORK_TIMEOUT = 20
 
 type Version = tuple[int, int, int]
 type ProgressCallback = Callable[[int, int | None], None]

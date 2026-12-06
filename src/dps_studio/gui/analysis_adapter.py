@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 
@@ -135,18 +135,21 @@ class _AnalysisWorker(QRunnable):
                     maximum_frequency_hz=parameters.maximum_frequency_hz,
                     analysis_range=request.analysis_range,
                 )
-                region = request.ridge_search_region or default_region
+                requested_region = request.ridge_search_region or default_region
+                region = requested_region
 
                 def evaluate_band(
-                    channels: Mapping[str, STFTResult], minimum_frequency_hz: float,
+                    channels: Mapping[str, STFTResult],
+                    minimum_frequency_hz: float,
+                    maximum_frequency_hz: float,
                 ) -> Mapping[str, ChannelAnalysis]:
                     return analyze_stft_results(
                         channels,
                         minimum_frequency_hz=minimum_frequency_hz,
-                        maximum_frequency_hz=region.frequency_max_hz,
+                        maximum_frequency_hz=maximum_frequency_hz,
                         profile_name=parameters.provenance_name,
-                        analysis_start_time_s=region.time_start_s,
-                        analysis_end_time_s=region.time_end_s,
+                        analysis_start_time_s=requested_region.time_start_s,
+                        analysis_end_time_s=requested_region.time_end_s,
                         manual_event_reference_time_s=event_reference_time_s,
                         vacuum_wavelength_m=configuration.vacuum_wavelength_m,
                         detection_config=configuration.detection_config,
@@ -172,20 +175,34 @@ class _AnalysisWorker(QRunnable):
                         ridge_constraints=request.ridge_constraints,
                     )
 
-                baseline = dict(evaluate_band(stft_results, region.frequency_min_hz))
+                baseline = dict(evaluate_band(
+                    stft_results, region.frequency_min_hz, region.frequency_max_hz,
+                ))
                 analyses = baseline
-                if (
-                    request.auto_band_retry
-                    and parameters.minimum_frequency_hz == parameters.base_profile.minimum_frequency_hz
-                    and region.frequency_min_hz == default_region.frequency_min_hz
-                ):
-                    analyses, _, _ = run_auto_band_retry(
+                if request.auto_band_retry:
+                    analyses, bounds, _ = run_auto_band_retry(
                         analyses=baseline,
                         minimum_frequency_hz=region.frequency_min_hz,
                         maximum_frequency_hz=region.frequency_max_hz,
-                        evaluate_channel=lambda name, low_hz: evaluate_band(
-                            {name: stft_results[name]}, low_hz
+                        evaluate_channel_band=lambda name, low_hz, high_hz: evaluate_band(
+                            {name: stft_results[name]}, low_hz, high_hz,
                         )[name],
+                        allow_low_retry=(
+                            parameters.overrides.minimum_frequency_hz is None
+                            and region.frequency_min_hz == default_region.frequency_min_hz
+                        ),
+                        allow_upper_expand=(
+                            parameters.overrides.maximum_frequency_hz is None
+                            and region.frequency_max_hz == default_region.frequency_max_hz
+                        ),
+                    )
+                    # The shared search controls stay within every channel's STFT grid.
+                    common_max = min(float(stft.frequency_hz[-1]) for stft in stft_results.values())
+                    shared_min = min(low for low, _ in bounds.values())
+                    region = replace(
+                        region,
+                        frequency_min_hz=shared_min,
+                        frequency_max_hz=min(common_max, max(high for _, high in bounds.values())),
                     )
         except Exception as exc:
             self.signals.failed.emit(

@@ -133,7 +133,7 @@ def test_http_uses_verified_context_headers_and_restricted_redirects(
                 "x-github-api-version": "2022-11-28",
                 "user-agent": f"PDV-Studio/{__version__}",
             }
-            assert 0 < timeout <= 10
+            assert timeout == updates._NETWORK_TIMEOUT == 20
             return Response(b"[]")
 
     def build(https: HTTPSHandler, redirects: updates.GitHubRedirectHandler) -> Opener:
